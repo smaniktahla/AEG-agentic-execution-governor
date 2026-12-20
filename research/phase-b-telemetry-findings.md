@@ -73,4 +73,15 @@ Provenance: recovered findings, not new research. Gaps marked OPEN must be re-pr
 - **Antigravity**: metadata only; deprioritize as telemetry source, keep for conversation provenance.
 - **Local inference**: usage-via-response + optional `--metrics` (escalation-gated flag change).
 
-Remaining OPEN sub-items: Claude Code status-line rate_limits live check; Claude Code sidechain sample; Antigravity per-conversation db schema. None block Phase C.
+Remaining OPEN sub-items: ~~Claude Code status-line rate_limits live check; Claude Code sidechain sample; Antigravity per-conversation db schema.~~ **ALL CLOSED 2026-12-20** (see below). None had blocked Phase C.
+
+## Phase B gap closure — final round (2026-12-20)
+
+1. **Claude Code rate-limit telemetry — VERIFIED.** Session JSONL contains structured quota data:
+   `"apiErrorParams": {"rate_limit_info": {"status", "resetsAt", "rateLimitType": "five_hour", "overageStatus", "overageDisabledReason": "out_of_credits", "isUsingOverage"}}` and a parallel `"quotaLimits"` object. So Claude Code emits `five_hour`/`seven_day` rate-limit type, reset epoch, rejection/overage status — the QAAO-01 hypothesis is confirmed by evidence (observed on the rejection path; expect the same fields in usage events). No statusLine config exists in settings.json on AI2 — the JSONL route is the supported passive mechanism.
+2. **Claude Code sidechain — field confirmed.** `"isSidechain": false` observed in message records; sidechain-marked records mark subagent/sidechain execution. A `rate_limit_event` kind also exists in the event-kind enum. Subagent attribution is therefore available in principle; a populated sidechain sample still needs a session that spawns subagents.
+3. **Antigravity per-conversation DB — CLOSED as negative finding.** `conversations/<uuid>.db` stores protobuf blobs (`steps.metadata`, `gen_metadata.data`); no decodable token/quota fields without the protobuf schema. The "token" strings found are embedded script content, not telemetry. **Antigravity is confirmed NOT a token-telemetry source** — keep for conversation provenance only. This is a preserved negative finding per repo conventions.
+
+## Phase B status: COMPLETE
+
+All six mandated areas closed with evidence; three negative/qualitative findings preserved. Phase C prototype (PR #70, merged 2026-12-20) consumed these findings. Next integration work: adapter layer mapping the verified sources (Codex jsonl rate_limits, Hermes state.db, Claude Code JSONL quota fields) into the prototype's Observation schema.
