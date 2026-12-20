@@ -1,0 +1,36 @@
+{
+  "description": "SYNTHETIC FIXTURES ONLY — no real account data. Deterministic AEG forecasting demo inputs.",
+  "now": 1000000,
+  "windows": [
+    {"window_id": "acme-5h", "provider": "acme", "kind": "5h", "limit": 100000, "used": 70000, "reset_at": 1018000, "pool": "acme-shared"},
+    {"window_id": "acme-7d", "provider": "acme", "kind": "7d", "limit": 1000000, "used": 950000, "reset_at": 1400000, "pool": "acme-shared"},
+    {"window_id": "beta-monthly", "provider": "beta", "kind": "monthly", "limit": 5000000, "used": 1200000, "reset_at": 1900000, "pool": null},
+    {"window_id": "local-gpu", "provider": "local", "kind": "gpu_time", "limit": 86400, "used": 21600, "reset_at": null, "pool": null}
+  ],
+  "allocations": [
+    {"task_id": "task-alpha", "provider": "acme", "model": "frontier-x", "estimated_cost": 45000, "eta_seconds": 9000},
+    {"task_id": "task-beta", "provider": "acme", "model": "frontier-x", "estimated_cost": 30000, "eta_seconds": 6000},
+    {"task_id": "task-local", "provider": "local", "model": "qwen4-local", "estimated_cost": 12000, "eta_seconds": 3600}
+  ],
+  "consumption_history": {
+    "acme": [
+      [999400, 66000], [999500, 67500], [999600, 68500], [999700, 69200], [999800, 69600], [999900, 69850], [1000000, 70000]
+    ],
+    "note_context_spike_variant": [
+      [999400, 66000], [999500, 67500], [999600, 68500], [999700, 69200], [999800, 69600], [999900, 69850], [1000000, 77000]
+    ]
+  },
+  "degraded_observations": [
+    {"value": 70000, "source": "acme-statusline", "age_seconds": 15, "field": "used"},
+    {"value": 68200, "source": "acme-api-poll", "age_seconds": 7200, "field": "used", "note": "stale (2h old)"},
+    {"value": null, "source": "acme-api-poll", "field": "limit", "note": "missing value"},
+    {"value": 100000, "source": "acme-statusline", "field": "limit", "age_seconds": 15}
+  ],
+  "continuity_ops": [
+    {"kind": "checkpoint", "estimated_cost": 500},
+    {"kind": "recovery", "estimated_cost": 800},
+    {"kind": "communicate", "estimated_cost": 300},
+    {"kind": "handoff", "estimated_cost": 1200}
+  ],
+  "reserve_margin": 0.25
+}
