@@ -39,13 +39,18 @@ class Observation:
 
 @dataclass(frozen=True)
 class QuotaWindow:
-    """A consumption window on a provider (5h, 7d, monthly, spend, GPU time)."""
+    """A consumption window on a provider (5h, 7d, monthly, spend, GPU time).
+
+    limit and used are Optional: a source that reports only, e.g., a reset
+    epoch without usage yields a window of UNKNOWN capacity — represented
+    honestly, never zero-filled.
+    """
 
     window_id: str
     provider: str
     kind: str                     # "5h" | "7d" | "monthly" | "api_spend" | "gpu_time" | "context"
-    limit: float
-    used: float
+    limit: Optional[float] = None
+    used: Optional[float] = None
     reset_at: Optional[float] = None   # epoch seconds; None => unknown reset
     pool: Optional[str] = None        # shared-pool id; same pool => shared capacity
 

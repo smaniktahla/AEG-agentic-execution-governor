@@ -149,21 +149,22 @@ def estimate_rate(history: Sequence[tuple[float, float]],
 # --- exhaustion forecasting --------------------------------------------------
 
 
-def window_remaining(window: QuotaWindow, now: float) -> float:
-    """Remaining capacity, honouring resets and clamping negatives."""
+def window_remaining(window: QuotaWindow, now: float) -> Optional[float]:
+    """Remaining capacity, honouring resets; None when capacity is unknown."""
+    if window.limit is None or window.used is None:
+        return None
     if window.reset_at is not None and window.reset_at <= now:
         return window.limit
     return max(0.0, window.limit - window.used)
 
 
 def time_to_exhaustion(window: QuotaWindow, rate: float, now: float) -> Optional[dict]:
-    """Seconds until this window hits zero, or None if rate <= 0.
-
-    Also reports whether the window resets before exhaustion would occur.
-    """
+    """Seconds until this window hits zero, or None if rate <= 0 or capacity unknown."""
     if rate <= 0:
         return None
     remaining = window_remaining(window, now)
+    if remaining is None:
+        return None
     seconds = remaining / rate
     resets_first = bool(window.reset_at is not None
                         and window.reset_at - now < seconds)
@@ -192,11 +193,19 @@ def completion_probability(cost: float, remaining_capacity: float) -> float:
 
 def shared_pool_remaining(windows: Sequence[QuotaWindow], pool: str,
                           now: float) -> Optional[float]:
-    """Min remaining across a shared pool's windows. Never sums percentages."""
+    """Min remaining across a shared pool's windows. Never sums percentages.
+
+    Windows with unknown capacity are excluded from the min; if every member
+    is unknown the pool remaining is unknown (None), never zero.
+    """
     members = [w for w in windows if w.pool == pool]
     if not members:
         return None
-    return min(window_remaining(w, now) for w in members)
+    remainders = [r for r in (window_remaining(w, now) for w in members)
+                  if r is not None]
+    if not remainders:
+        return None
+    return min(remainders)
 
 
 def concurrent_claims(allocations: Sequence[TaskAllocation], provider: str,
@@ -245,13 +254,23 @@ def advise(windows: Sequence[QuotaWindow], allocations: Sequence[TaskAllocation]
                                     reason=reason, details=details))
 
     exhausted_soon = []
+    unknown_capacity = []
     for w in windows:
+        if window_remaining(w, now) is None:
+            unknown_capacity.append(w)
+            continue
         rate = rates.get(w.provider, 0.0)
         tte = time_to_exhaustion(w, rate, now)
         if tte is not None and not tte["resets_first"]:
             exhausted_soon.append((w, tte))
 
     if not exhausted_soon:
+        if unknown_capacity:
+            add(Advise.ALERT_EXHAUSTION,
+                f"{len(unknown_capacity)} window(s) report unknown capacity; "
+                "exhaustion cannot be forecast without fabricating values.",
+                unknown_windows=[w.window_id for w in unknown_capacity])
+            return recs
         add(Advise.CONTINUE, "No window projected to exhaust before its next reset.")
         return recs
 
