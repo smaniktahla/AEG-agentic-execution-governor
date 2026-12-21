@@ -104,25 +104,10 @@ def run_once(config: dict, now: float) -> dict:
         snapshot["ingested_this_run"] = ingested
         store.set_state("last_errors", snapshot["errors"])
 
-        # --- forecast persistence (for forecast-vs-actual comparison) --------
-        store.insert_forecasts([
-            {"collected_at": now, "provider": w["provider"],
-             "window_id": w["window_id"], "kind": w["kind"],
-             "utilization": w["utilization"],
-             "time_to_exhaustion_s": w["time_to_exhaustion_s"],
-             "resets_before_exhaustion": w["resets_before_exhaustion"],
-             "mode": w["mode"]}
-            for w in snapshot["windows"]])
-
-        # --- hypothetical governor decisions (advisory only, recorded) -------
+        # advise()/forecasts key rates by provider; collapse source-keyed
+        # rates to a per-provider median so bursts don't dominate.
         from ..engine import advise
         from ..types import QuotaWindow
-        quota_objs = [
-            QuotaWindow(w["window_id"], w["provider"], w["kind"],
-                        w["limit"], w["used"], w["reset_at"], None)
-            for w in snapshot["windows"]]
-        # advise() keys rates by provider; collapse source-keyed rates to a
-        # per-provider median so bursts don't dominate (engine convention).
         prov_rates: dict[str, list[float]] = {}
         for source, r in snapshot["rates"].items():
             if r["units_per_second"] is None:
@@ -130,6 +115,27 @@ def run_once(config: dict, now: float) -> dict:
             prov = source.split(":", 1)[0].split("-jsonl", 1)[0]
             prov_rates.setdefault(prov, []).append(r["units_per_second"])
         rates = {p: sorted(v)[len(v) // 2] for p, v in prov_rates.items()}
+
+        # --- forecast persistence (for forecast-vs-actual comparison) --------
+        store.insert_forecasts([
+            {"collected_at": now, "provider": w["provider"],
+             "window_id": w["window_id"], "kind": w["kind"],
+             "utilization": w["utilization"],
+             "time_to_exhaustion_s": w["time_to_exhaustion_s"],
+             "resets_before_exhaustion": w["resets_before_exhaustion"],
+             "mode": w["mode"],
+             "rate": rates.get(w["provider"]),
+             "predicted_exhaustion_at": (
+                 now + w["time_to_exhaustion_s"]
+                 if w["time_to_exhaustion_s"] is not None else None),
+             "reset_at": w["reset_at"]}
+            for w in snapshot["windows"]])
+
+        # --- hypothetical governor decisions (advisory only, recorded) -------
+        quota_objs = [
+            QuotaWindow(w["window_id"], w["provider"], w["kind"],
+                        w["limit"], w["used"], w["reset_at"], None)
+            for w in snapshot["windows"]]
         decisions = advise(quota_objs, [], rates, now,
                            reserve=snapshot["reserves"]["total"] if snapshot["reserves"] else 0.0)
         store.insert_decisions([
@@ -142,6 +148,24 @@ def run_once(config: dict, now: float) -> dict:
 
         store.record_health(now, ingested, errors)
         snapshot["health"] = store.health()
+
+        # --- forecast-vs-actual comparison -----------------------------------
+        from .compare import compare_forecasts, persist_outcomes, summary
+        results = compare_forecasts(store, now)
+        persist_outcomes(store, results, now)
+        snapshot["forecast_vs_actual"] = {
+            "summary": summary(results),
+            "recent": [
+                {"forecast_id": r["forecast"]["id"],
+                 "provider": r["forecast"]["provider"],
+                 "window_id": r["forecast"]["window_id"],
+                 "collected_at": r["forecast"]["collected_at"],
+                 "outcome": r["outcome"],
+                 "predicted_exhaustion_at": r["forecast"]["predicted_exhaustion_at"],
+                 "evidence_at": r["evidence_at"],
+                 "error_s": r["error_s"]}
+                for r in results[-20:]]
+        }
         store.commit()
 
         with open(snapshot_path, "w") as stream:

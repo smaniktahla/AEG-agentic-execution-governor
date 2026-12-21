@@ -86,6 +86,7 @@ _TEMPLATE = """<!DOCTYPE html>
   <div class="card"><h2>Collector health</h2><div id="health"></div></div>
   <div class="card"><h2>Context utilization (active inference)</h2><div id="context"></div></div>
   <div class="card"><h2>Hypothetical governor decisions</h2><div id="decisions"></div></div>
+  <div class="card"><h2>Forecast vs actual</h2><div id="fva"></div></div>
 </div>
 <footer id="errors"></footer>
 <script id="snapshot" type="application/json">__SNAPSHOT__</script>
@@ -237,6 +238,30 @@ _TEMPLATE = """<!DOCTYPE html>
   });
   document.getElementById('decisions').innerHTML = dHtml + (dec.length ? '</table>' : '') +
     '<div class="provenance">Advisory records only — no enforcement is performed.</div>';
+
+  // --- forecast vs actual ---
+  var fva = snap.forecast_vs_actual;
+  if (!fva) {
+    document.getElementById('fva').innerHTML = '<div class="empty">No forecast history yet.</div>';
+  } else {
+    var s = fva.summary;
+    var fHtml = '<table><tr><th>Outcome</th><th>Count</th></tr>';
+    Object.keys(s.counts || {}).forEach(function (k) {
+      fHtml += '<tr><td>' + esc(k) + '</td><td>' + s.counts[k] + '</td></tr>';
+    });
+    fHtml += '<tr><td><b>Evaluated</b></td><td><b>' + (s.evaluated === null ?
+      '<span class="unk">UNKNOWN</span>' : s.evaluated) + '</b></td></tr>' +
+      '<tr><td>Mean abs error</td><td>' + (s.mean_abs_error_s === null ?
+      '<span class="unk">UNKNOWN</span>' : fmt(s.mean_abs_error_s / 3600, 1) + 'h') +
+      '</td></tr></table><table><tr><th>Window</th><th>Outcome</th><th>Error</th></tr>';
+    (fva.recent || []).forEach(function (r) {
+      fHtml += '<tr><td>' + esc(r.provider + '/' + r.window_id.slice(0, 24)) + '</td><td>' +
+        esc(r.outcome) + '</td><td>' + (r.error_s === null ?
+        '<span class="unk">UNKNOWN</span>' : fmt(r.error_s / 3600, 1) + 'h') + '</td></tr>';
+    });
+    document.getElementById('fva').innerHTML = fHtml + '</table>' +
+      '<div class="provenance">no_evidence = absence of follow-up data, not confirmation; missed = horizon passed unevidenced.</div>';
+  }
 })();
 </script>
 </body>

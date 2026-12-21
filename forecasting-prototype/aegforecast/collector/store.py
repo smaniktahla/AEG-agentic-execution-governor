@@ -63,7 +63,20 @@ create table if not exists forecasts(
     time_to_exhaustion_s real,
     resets_before_exhaustion integer,
     mode text not null,
+    rate real,
+    predicted_exhaustion_at real,
+    reset_at real,
     unique(collected_at, provider, window_id) on conflict ignore
+);
+create table if not exists forecast_outcomes(
+    id integer primary key autoincrement,
+    forecast_id integer not null,
+    compared_at real not null,
+    outcome text not null,
+    evidence_at real,
+    evidence_detail text not null default '{}',
+    error_s real,
+    unique(forecast_id, compared_at) on conflict ignore
 );
 create table if not exists governor_decisions(
     id integer primary key autoincrement,
@@ -97,6 +110,7 @@ class TelemetryStore:
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         self.db = sqlite3.connect(db_path)
         self.db.executescript(_SCHEMA)
+        self._migrate()
 
     def close(self) -> None:
         self.db.close()
@@ -159,6 +173,17 @@ class TelemetryStore:
 
     def commit(self) -> None:
         self.db.commit()
+
+    def _migrate(self) -> None:
+        """Additive column migrations for existing stores (idempotent)."""
+        cols = {c[1] for c in self.db.execute("pragma table_info(forecasts)").fetchall()}
+        if "rate" not in cols:
+            self.db.execute("alter table forecasts add column rate real")
+        if "predicted_exhaustion_at" not in cols:
+            self.db.execute(
+                "alter table forecasts add column predicted_exhaustion_at real")
+        if "reset_at" not in cols:
+            self.db.execute("alter table forecasts add column reset_at real")
 
     # --- queries -----------------------------------------------------------
 
@@ -237,12 +262,17 @@ class TelemetryStore:
         rows = [(f["collected_at"], f["provider"], f["window_id"], f["kind"],
                  f["utilization"], f["time_to_exhaustion_s"],
                  int(f["resets_before_exhaustion"]) if f["resets_before_exhaustion"]
-                 is not None else None, f["mode"]) for f in forecasts]
+                 is not None else None, f["mode"],
+                 f.get("rate"), f.get("predicted_exhaustion_at"),
+                 f.get("reset_at"))
+                for f in forecasts]
         before = self._count("forecasts")
         self.db.executemany(
             "insert or ignore into forecasts(collected_at, provider, window_id,"
             " kind, utilization, time_to_exhaustion_s, resets_before_exhaustion,"
-            " mode) values(?,?,?,?,?,?,?,?)", rows)
+            " mode, rate, predicted_exhaustion_at, reset_at)"
+            " values(?,?,?,?,?,?,?,?,?,?,?)",
+            rows)
         return self._count("forecasts") - before
 
     def insert_decisions(self, decisions: list[dict]) -> int:
