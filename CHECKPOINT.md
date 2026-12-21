@@ -110,6 +110,26 @@ Observed from `profile/logs/agent.log` + live config (evidence for design):
 
 Escalation triggers unchanged: material architecture conflicts, production disruption, security changes, commercial spend.
 
+## 5a. Session #1 case study (2026-12-19 23:58 → 2026-12-21 13:38, retired by Salil)
+
+Recorded here because the retiring session was cut off mid-handoff by a hard interrupt before it could write this up itself (P11's one-line note was incomplete). Reconstructed from `profile/logs/agent.log` and `profile/state.db` by Claude (AI1), independently of the session's own self-report, per standing practice in this project of verifying self-reported claims against raw data.
+
+**Measured (directly from logs/DB, not self-reported):**
+- Session id `local-588a336c69dc04f241b6caef54b93acb1a2d7ae55db70703b6da1acea75ad435`; duration ~37.5 hours continuous (2026-12-19 23:58:27 → 2026-12-21 13:38:07 hard interrupt).
+- 186 API calls (`in/out/total` tracked per call); 1,171 log lines for this session id.
+- Peak context: **252,494 / 327,680 tokens (~77% of the hard ceiling)** at the third compaction trigger — effective compaction threshold 245,760.
+- Three compaction cycles, all `commit_status: "committed"` (none aborted/truncated — the compaction-hardening fix from earlier in this project is working as designed): reclaimed 142,859 / 185,099 / 181,183 tokens, dropping 110 / 172 / 233 messages respectively.
+- The literal filler phrase "I need to investigate this further. Let me check the details." appears **61 times** in this session's stored messages. Some of these fall inside Hermes's own `[PRIOR CONTEXT — for reference only]` history-rewrite blocks (compaction replaying earlier content back into context, correctly labeled as such — not a malfunction), but the phrase also recurs as live-generated output outside those blocks.
+- Session ended via a hard interrupt (`Interrupt requested (hard): explicit stop requested`) during an in-progress tool call, after a `Clean EOF, no finish_reason` stream anomaly — not a graceful stop.
+- The successor session (`local-d2e237a3...`) was confirmed genuinely fresh: `history=0` on its first turn, distinct session id. The rollover mechanism itself worked correctly.
+
+**Hypotheses (not measured — flagged explicitly so they are not mistaken for findings):**
+- This deployment runs Qwen4-35B-A3B at UD-IQ2_XXS (~2.24 bits/weight) with Q4_0 KV cache, at a 393,216-token context window — 6x the model's originally-tuned 65,536. Public llama.cpp perplexity data shows a real, measurable quality gap at IQ2_XXS vs higher quants (~14.1 vs ~6.7 for Q4_0 on a comparable config); this is a documented, plausible contributor to coherence degradation under long-context sustained load, but was not isolated experimentally in this session (no controlled comparison was run against the base 65,536/Q8_0 config).
+- No public evidence was found that the credential-masking behavior (separately documented: generation-time rewriting of `api_key=`/`PASSWORD=` literals into bare `***`, breaking syntax) is a known/documented Qwen-specific or general-LLM training artifact. The leading alternative explanation is that quantization severity destabilizes a decision boundary between two competing output paths (complete the literal vs. redact it), producing the inconsistent sometimes-valid/sometimes-broken pattern observed — plausible but unconfirmed without a controlled test.
+- Speculative decoding (MTP draft model) was checked and **ruled out** as a contributing factor — present in the base systemd unit but absent from the actual running override (`ralf-context.conf`).
+
+**Not yet done, available if wanted:** a direct side-by-side test sending the same prompt to the inactive base config (65,536 ctx, Q8_0 KV cache) on a different port, to separate the quantization-severity hypothesis from a trained-behavior hypothesis. Flagged to Salil, not run without explicit sign-off (would need a second llama-server instance, non-disruptive to the live one).
+
 ## 6. Pending approvals / blockers
 
 - None outstanding. Transcript extraction approved by Salil 2026-12-19 and completed.
