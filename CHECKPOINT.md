@@ -139,5 +139,18 @@ Recorded here because the retiring session was cut off mid-handoff by a hard int
 - design-specs PR #71 closed 2026-12-20 as superseded by this repo's PR #1 (comment left on #71).
 - Both PRs (#1, #11) await independent review (Bits/Salil). No review activity on either yet.
 
+## 7. Operational requirements before scaling up (Salil, 2026-12-21; recorded by Claude on AI1)
+
+Salil's bar for "operational" before AEG scales beyond its current agents, and where each stands:
+
+1. **Visibility into each agent's usage windows and remaining capacity** — built. `AegStatus.windows()` / collector snapshot. Gap: no Antigravity adapter yet (Phase B explicitly found Antigravity is NOT a token source via its logs — this needs its own investigation, not just an adapter following the existing pattern).
+2. **Proactive reassignment of upcoming work before an agent hits its cap** — not built. **Architectural decision (Salil, 2026-12-21): this must be a gated decision with a prompt to the owner, not automatic.** The Governor surfaces a recommendation ("agent X projected to hit cap in Y; reassign to Z?") and waits for sign-off; full automation is a possible later step, only after the recommendation has been observed to be reliable, and only as an explicit subsequent decision — never a default. Depends on item 2 of Phase D (consumption rates / projected exhaustion), which is already queued.
+3. **Compact, durable handoff documents for cross-agent resumption** — not built as a formal artifact. Right now this is ad hoc prose (this file). Needs a structured, agent-agnostic handoff schema (task state, decisions made, open questions, verified-vs-claimed facts) that any qualified agent can resume from without reconstructing the conversation.
+4. **Preservation of in-progress work, including uncommitted changes** — not built. SOUL.md now requires pushing every *commit* immediately (added 2026-12-21 after a near-miss: 21 commits of real work sat local-only and unreachable from any branch until recovered by accident). That does not cover uncommitted/dirty working-tree state, which still has no safety net.
+5. **ATQ task continuity regardless of which agent performs the work** — largely already designed for (SOUL.md's worker selection + resume-into-saved-worktree), but unverified end-to-end; needs a real test of handing one in-progress ATQ task from one worker to another mid-task, not just an assumption that the mechanism works.
+6. **Intelligent routing to qualified local models to preserve cloud subscription capacity** — not built. Needs items 1+2 (capacity data, forecasting) plus a routing policy that actually consults them at ATQ assignment time.
+
+Sequencing implication: items 2, 4, 5, 6 are blocked on Phase D (consumption rates, projected exhaustion — already in Ralf's queue) and on a handoff-document schema (item 3) that doesn't exist yet. Item 3 is the one with no existing dependency and could be scoped independently.
+
 ---
-*Update this file at every milestone. Last updated: 2026-12-21 (P11 resumption reconciliation + P12 PR #69 review complete), Ralf.*
+*Update this file at every milestone. Last updated: 2026-12-21 (P11 resumption reconciliation + P12 PR #69 review complete), Ralf. §7 added 2026-12-21 by Claude (Claude Code on AI1).*
