@@ -1,0 +1,17 @@
+{
+  "_comment": "AEG collector config — SYNTHETIC/demo paths. Copy and point at real read-only sources. Observation-only: the collector never writes to source systems.",
+  "store_path": "~/hermes-ralf-webapp/work/aeg/state/telemetry.db",
+  "snapshot_path": "~/hermes-ralf-webapp/work/aeg/state/snapshot.json",
+  "hermes_state_db": {
+    "path": "~/hermes-ralf-webapp/profile/state.db"
+  },
+  "codex_sessions_root": "~/hermes-ralf-webapp/work/aeg/fixtures/demo-codex-sessions",
+  "claude_projects_root": "~/hermes-ralf-webapp/work/aeg/fixtures/demo-claude-projects",
+  "simulated_sources": [],
+  "continuity_ops": [
+    {"kind": "checkpoint", "estimated_cost": 500, "note": "state write"},
+    {"kind": "recovery", "estimated_cost": 800, "note": "replay/restart"},
+    {"kind": "communicate", "estimated_cost": 300, "note": "owner message"},
+    {"kind": "handoff", "estimated_cost": 1200, "note": "work transfer"}
+  ]
+}

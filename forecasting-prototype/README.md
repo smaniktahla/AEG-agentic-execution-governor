@@ -41,12 +41,38 @@ stdlib-only Python.
 aegforecast/
   types.py     # Observation, QuotaWindow, TaskAllocation, ContinuityOp, Availability
   engine.py    # classification, rate estimation, exhaustion, reserves, advisory ladder
+  adapters/    # read-only telemetry adapters (capability-declared)
+    base.py         # AdapterCapabilities / AdapterResult / protocol
+    codex_jsonl.py  # ~/.codex/sessions rollout files (live rate_limits)
+    claude_jsonl.py # ~/.claude/projects session files (usage + quota type/reset)
+    hermes_state.py # state.db session_model_usage + message token_counts
 fixtures/
   telemetry.json  # SYNTHETIC inputs (no real account data)
 tests/
-  test_forecast.py  # 23 tests; covers all six owner-mandated scenarios
+  test_forecast.py   # 23 tests; engine + six owner-mandated scenarios
+  test_adapters.py   # 13 tests; capability gating, unknown-not-zero, determinism
 run_example.py   # reproducible end-to-end demo
 ```
+
+## Adapter layer (2026-12-20)
+
+Read-only adapters map verified Phase B sources into the Observation
+schema. Contract per the brief: every adapter declares its observation and
+control capabilities; all current adapters are read-only (`control_actions`
+empty, `supports("control:*")` is False); missing data yields None/UNKNOWN —
+never zero-fill; no credential extraction, no commercial API calls.
+
+Real-data validation (2026-12-20, read-only): Codex adapter parsed 6,708
+observations + 960 percent-scaled quota windows from AI2 rollouts; Claude
+adapter parsed 241,858 observations + 8 UNKNOWN-capacity quota windows
+(usage genuinely absent from those records — represented honestly); Hermes
+adapter read 147 observations from the live local state.db.
+
+Known adapter gaps (honest list): Claude Code quota records carry reset/type
+but not used percentage (statusline not configured on AI2); Codex windows
+are percent-scaled and must not share pools with absolute-unit windows;
+local inference has no quota windows (observations only); subagent
+attribution available in principle (isSidechain) but unexercised.
 
 ## Run
 
