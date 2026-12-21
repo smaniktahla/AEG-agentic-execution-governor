@@ -145,6 +145,30 @@ def build_snapshot(store: TelemetryStore, now: float,
                              if stats["last_observed_at"] else "unknown")
     snapshot["attribution"] = attribution
 
+    # --- context: ACTIVE inference context vs CUMULATIVE consumption --------
+    # Active context is instantaneous (latest observation per field);
+    # cumulative consumption is the session's total history (attribution).
+    context: dict = {"active": {}, "cumulative_note":
+                     "cumulative session consumption is in attribution",
+                     "mode": "unknown"}
+    for field in ("context.current_tokens", "context.threshold_tokens",
+                  "context.main_limit", "context.utilization"):
+        rows = store.db.execute(
+            "select source, value, observed_at from observations where field = ?"
+            " order by observed_at desc limit 50", (field,)).fetchall()
+        if not rows:
+            continue
+        latest_by_source: dict[str, tuple] = {}
+        for source, value, observed_at in rows:
+            latest_by_source.setdefault(source, (value, observed_at))
+        context["active"][field] = {
+            "by_source": {s: {"value": v, "observed_at": t,
+                              "freshness_s": max(0.0, now - t)}
+                          for s, (v, t) in latest_by_source.items()},
+            "mode": _mode(max(t for _, t in latest_by_source.values()), now, False),
+        }
+    snapshot["context"] = context
+
     # --- freshness & provenance summary ------------------------------------
     for source in sources:
         last = store.observations_in_window(source, "tokens.input",

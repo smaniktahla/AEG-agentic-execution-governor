@@ -10,6 +10,7 @@ ingested twice; no historical corpus is re-parsed.
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -52,10 +53,33 @@ create table if not exists ingest_state(
     key text primary key,
     value text not null
 );
+create table if not exists forecasts(
+    id integer primary key autoincrement,
+    collected_at real not null,
+    provider text not null,
+    window_id text not null,
+    kind text not null,
+    utilization real,
+    time_to_exhaustion_s real,
+    resets_before_exhaustion integer,
+    mode text not null,
+    unique(collected_at, provider, window_id) on conflict ignore
+);
+create table if not exists governor_decisions(
+    id integer primary key autoincrement,
+    collected_at real not null,
+    action text not null,
+    severity integer not null,
+    reason text not null,
+    details text not null default '{}',
+    unique(collected_at, action, reason) on conflict ignore
+);
 create index if not exists idx_obs_source_field_time
     on observations(source, field, observed_at);
 create index if not exists idx_windows_provider
     on quota_windows(provider, observed_at);
+create index if not exists idx_forecasts_collected
+    on forecasts(collected_at);
 """
 
 
@@ -123,7 +147,8 @@ class TelemetryStore:
     def insert_windows(self, windows: list[QuotaWindow],
                        ingested_at: float = 0.0) -> int:
         rows = [(w.provider, w.window_id, w.kind, w.limit, w.used, w.reset_at,
-                 w.pool, w.observed_at if hasattr(w, "observed_at") else ingested_at,
+                 w.pool,
+                 getattr(w, "observed_at", None) or ingested_at,
                  ingested_at) for w in windows]
         before = self._count("quota_windows")
         self.db.executemany(
@@ -172,3 +197,60 @@ class TelemetryStore:
         rows = self.db.execute(
             "select distinct source from observations order by source").fetchall()
         return [r[0] for r in rows]
+
+    # --- health ------------------------------------------------------------
+
+    def record_health(self, now: float, ingested: dict[str, int],
+                      errors: list[str]) -> None:
+        """Update durable health state: last run, last success, lag sources."""
+        self.set_state("last_run_at", str(now))
+        if not errors:
+            self.set_state("last_success_at", str(now))
+        self.set_state("last_ingested_counts", json.dumps(ingested))
+        self.set_state("last_error_count", str(len(errors)))
+        self.set_state("last_errors", "; ".join(errors))
+
+    def health(self) -> dict:
+        def state(key: str) -> Optional[float]:
+            raw = self.get_state(key)
+            try:
+                return float(raw) if raw is not None else None
+            except ValueError:
+                return None
+        last_run = state("last_run_at")
+        last_success = state("last_success_at")
+        latest_obs = self.db.execute(
+            "select max(observed_at) from observations").fetchone()[0]
+        return {
+            "last_run_at": last_run,
+            "last_success_at": last_success,
+            "latest_observation_at": latest_obs,
+            "ingestion_lag_s": (latest_obs is not None and
+                                max(0.0, (last_run or latest_obs) - latest_obs)),
+            "error_count": int(self.get_state("last_error_count") or "0"),
+            "last_errors": self.get_state("last_errors") or "",
+        }
+
+    # --- forecast + decision persistence ------------------------------------
+
+    def insert_forecasts(self, forecasts: list[dict]) -> int:
+        rows = [(f["collected_at"], f["provider"], f["window_id"], f["kind"],
+                 f["utilization"], f["time_to_exhaustion_s"],
+                 int(f["resets_before_exhaustion"]) if f["resets_before_exhaustion"]
+                 is not None else None, f["mode"]) for f in forecasts]
+        before = self._count("forecasts")
+        self.db.executemany(
+            "insert or ignore into forecasts(collected_at, provider, window_id,"
+            " kind, utilization, time_to_exhaustion_s, resets_before_exhaustion,"
+            " mode) values(?,?,?,?,?,?,?,?)", rows)
+        return self._count("forecasts") - before
+
+    def insert_decisions(self, decisions: list[dict]) -> int:
+        rows = [(d["collected_at"], d["action"], int(d["severity"]),
+                 d["reason"], json.dumps(d.get("details", {})))
+                for d in decisions]
+        before = self._count("governor_decisions")
+        self.db.executemany(
+            "insert or ignore into governor_decisions(collected_at, action,"
+            " severity, reason, details) values(?,?,?,?,?)", rows)
+        return self._count("governor_decisions") - before

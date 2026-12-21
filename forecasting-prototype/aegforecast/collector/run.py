@@ -81,6 +81,18 @@ def run_once(config: dict, now: float) -> dict:
             for p, c in counts.items():
                 ingested[f"{kind}:{os.path.relpath(p, root)}"] = c
 
+        # --- Hermes agent.log context/compaction telemetry (local only) -----
+        agent_log = config.get("agent_log")
+        if agent_log:
+            from .context_telemetry import AgentLogContextScanner
+            scanner = AgentLogContextScanner(store, os.path.expanduser(agent_log))
+            ctx_result = AdapterResult(collected_at=now)
+            n = scanner.scan(ctx_result, now)
+            store.insert_observations(ctx_result.observations, now)
+            errors.extend(ctx_result.errors)
+            if n:
+                ingested["agent-log"] = n
+
         # --- reserves ---------------------------------------------------------
         ops = [ContinuityOp(o["kind"], float(o["estimated_cost"]),
                             o.get("note", ""))
@@ -91,6 +103,45 @@ def run_once(config: dict, now: float) -> dict:
         snapshot["errors"] = "; ".join(errors) if errors else ""
         snapshot["ingested_this_run"] = ingested
         store.set_state("last_errors", snapshot["errors"])
+
+        # --- forecast persistence (for forecast-vs-actual comparison) --------
+        store.insert_forecasts([
+            {"collected_at": now, "provider": w["provider"],
+             "window_id": w["window_id"], "kind": w["kind"],
+             "utilization": w["utilization"],
+             "time_to_exhaustion_s": w["time_to_exhaustion_s"],
+             "resets_before_exhaustion": w["resets_before_exhaustion"],
+             "mode": w["mode"]}
+            for w in snapshot["windows"]])
+
+        # --- hypothetical governor decisions (advisory only, recorded) -------
+        from ..engine import advise
+        from ..types import QuotaWindow
+        quota_objs = [
+            QuotaWindow(w["window_id"], w["provider"], w["kind"],
+                        w["limit"], w["used"], w["reset_at"], None)
+            for w in snapshot["windows"]]
+        # advise() keys rates by provider; collapse source-keyed rates to a
+        # per-provider median so bursts don't dominate (engine convention).
+        prov_rates: dict[str, list[float]] = {}
+        for source, r in snapshot["rates"].items():
+            if r["units_per_second"] is None:
+                continue
+            prov = source.split(":", 1)[0].split("-jsonl", 1)[0]
+            prov_rates.setdefault(prov, []).append(r["units_per_second"])
+        rates = {p: sorted(v)[len(v) // 2] for p, v in prov_rates.items()}
+        decisions = advise(quota_objs, [], rates, now,
+                           reserve=snapshot["reserves"]["total"] if snapshot["reserves"] else 0.0)
+        store.insert_decisions([
+            {"collected_at": now, "action": r.action, "severity": r.severity,
+             "reason": r.reason, "details": r.details}
+            for r in decisions])
+        snapshot["hypothetical_decisions"] = [
+            {"action": r.action, "severity": r.severity, "reason": r.reason,
+             "details": r.details} for r in decisions]
+
+        store.record_health(now, ingested, errors)
+        snapshot["health"] = store.health()
         store.commit()
 
         with open(snapshot_path, "w") as stream:

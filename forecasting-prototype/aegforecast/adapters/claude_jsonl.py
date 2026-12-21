@@ -79,21 +79,25 @@ class ClaudeJsonlAdapter(TelemetryAdapter):
                        result: AdapterResult) -> None:
         """Public per-record entry point for incremental collectors."""
         message = record.get("message") or {}
+        rec_ts = iso_to_epoch(record.get("timestamp"))
         if message.get("role") == "assistant":
             usage = message.get("usage") or {}
             if usage:
-                observed = iso_to_epoch(record.get("timestamp"))
-                self._usage(usage, observed, result)
+                self._usage(usage, rec_ts, result,
+                            model=message.get("model"),
+                            sidechain=bool(record.get("isSidechain")))
         # quota info can appear on any record carrying apiErrorParams/quotaLimits
         quota = record.get("quotaLimits") or {}
         rate_info = (record.get("apiErrorParams") or {}).get("rate_limit_info") or {}
         source = quota or rate_info
         if source:
-            self._quota_window(source, result)
+            self._quota_window(source, result, rec_ts)
 
     def _usage(self, usage: dict, observed: Optional[float],
-               result: AdapterResult) -> None:
+               result: AdapterResult, model: Optional[str] = None,
+               sidechain: bool = False) -> None:
         observed_at = observed if observed is not None else result.collected_at
+        source = f"claude-jsonl:{model or 'unknown'}"
         details = usage.get("output_tokens_details") or {}
         mapping = {
             "input_tokens": "tokens.input",
@@ -108,15 +112,21 @@ class ClaudeJsonlAdapter(TelemetryAdapter):
             result.observations.append(Observation(
                 value=float(value), availability=Availability.MEASURED,
                 confidence=0.9, observed_at=observed_at,
-                source="claude-jsonl", field=field, unit="tokens"))
+                source=source, field=field, unit="tokens"))
         thinking = details.get("thinking_tokens")
         if thinking is not None:
             result.observations.append(Observation(
                 value=float(thinking), availability=Availability.MEASURED,
                 confidence=0.9, observed_at=observed_at,
-                source="claude-jsonl", field="tokens.reasoning", unit="tokens"))
+                source=source, field="tokens.reasoning", unit="tokens"))
+        if sidechain:
+            result.observations.append(Observation(
+                value=1.0, availability=Availability.MEASURED, confidence=0.9,
+                observed_at=observed_at, source=source,
+                field="session.active", unit="sidechains"))
 
-    def _quota_window(self, source: dict, result: AdapterResult) -> None:
+    def _quota_window(self, source: dict, result: AdapterResult,
+                      rec_ts: Optional[float]) -> None:
         kind = _kind(source.get("rateLimitType"))
         resets_at = source.get("resetsAt")
         if resets_at is None:
@@ -126,4 +136,5 @@ class ClaudeJsonlAdapter(TelemetryAdapter):
             window_id=f"claude-{kind}-{int(float(resets_at))}",
             provider="claude", kind=kind,
             limit=None, used=None,
-            reset_at=float(resets_at), pool=f"claude:{kind}"))
+            reset_at=float(resets_at), pool=f"claude:{kind}",
+            observed_at=rec_ts if rec_ts is not None else result.collected_at))

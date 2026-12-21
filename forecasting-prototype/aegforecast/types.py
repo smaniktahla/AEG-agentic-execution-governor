@@ -53,6 +53,7 @@ class QuotaWindow:
     used: Optional[float] = None
     reset_at: Optional[float] = None   # epoch seconds; None => unknown reset
     pool: Optional[str] = None        # shared-pool id; same pool => shared capacity
+    observed_at: Optional[float] = None  # epoch of the SOURCE record; None => ingest time
 
 
 @dataclass(frozen=True)

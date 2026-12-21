@@ -101,6 +101,23 @@ class TestIncrementalIngestion(unittest.TestCase):
         after = self._obs_count()
         self.assertEqual(before, after)  # unique constraint absorbs duplicates
 
+    def test_file_rotation_new_path_full_parse_old_cursor_harmless(self):
+        run_once(self.config, NOW)
+        before = self._obs_count()
+        # simulate rotation: move the file aside, start a fresh file with the
+        # same records (new path => full parse, old cursor orphaned but harmless)
+        rotated = self.file.with_name("rollout-a.jsonl.1")
+        self.file.rename(rotated)
+        make_codex_file(self.file, codex_records(5, 100))
+        run_once(self.config, NOW + 5)
+        after = self._obs_count()
+        # new path fully parsed; duplicates absorbed by dedup
+        self.assertEqual(after, before)
+        # a genuinely new record in the rotated-new file still ingests
+        make_codex_file(self.file, codex_records(5, 100) + codex_records(2, 700))
+        run_once(self.config, NOW + 10)
+        self.assertGreater(self._obs_count(), after)
+
     def _obs_count(self) -> int:
         store = TelemetryStore(self.config["store_path"])
         n = store.db.execute("select count(*) from observations").fetchone()[0]

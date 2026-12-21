@@ -83,6 +83,9 @@ _TEMPLATE = """<!DOCTYPE html>
   <div class="card"><h2>Consumption rates</h2><div id="rates"></div></div>
   <div class="card"><h2>Per-agent / per-model attribution</h2><div id="attribution"></div></div>
   <div class="card"><h2>Freshness &amp; provenance</h2><div id="freshness"></div></div>
+  <div class="card"><h2>Collector health</h2><div id="health"></div></div>
+  <div class="card"><h2>Context utilization (active inference)</h2><div id="context"></div></div>
+  <div class="card"><h2>Hypothetical governor decisions</h2><div id="decisions"></div></div>
 </div>
 <footer id="errors"></footer>
 <script id="snapshot" type="application/json">__SNAPSHOT__</script>
@@ -191,6 +194,49 @@ _TEMPLATE = """<!DOCTYPE html>
   document.getElementById('freshness').innerHTML = fHtml + '</table>';
 
   if (snap.errors) document.getElementById('errors').textContent = 'collector errors: ' + snap.errors;
+
+  // --- collector health ---
+  var h = snap.health;
+  var hHtml = h ? '<table><tr><th>Field</th><th>Value</th></tr>' +
+    '<tr><td>Last run</td><td>' + (h.last_run_at ? new Date(h.last_run_at*1000).toISOString() : '<span class="unk">UNKNOWN</span>') + '</td></tr>' +
+    '<tr><td>Last success</td><td>' + (h.last_success_at ? new Date(h.last_success_at*1000).toISOString() : '<span class="unk">UNKNOWN</span>') + '</td></tr>' +
+    '<tr><td>Latest observation</td><td>' + (h.latest_observation_at ? new Date(h.latest_observation_at*1000).toISOString() : '<span class="unk">UNKNOWN</span>') + '</td></tr>' +
+    '<tr><td>Ingestion lag</td><td>' + (h.ingestion_lag_s === null ? '<span class="unk">UNKNOWN</span>' : fmt(h.ingestion_lag_s/3600, 1) + 'h') + '</td></tr>' +
+    '<tr><td>Errors</td><td>' + (h.error_count ? '<span class="warn">' + h.error_count + '</span>' : 'none') + '</td></tr>' +
+    '<tr><td>Last errors</td><td>' + (h.last_errors ? esc(h.last_errors) : 'none') + '</td></tr></table>'
+    : '<div class="empty">No health data.</div>';
+  document.getElementById('health').innerHTML = hHtml;
+
+  // --- context utilization (active inference context) ---
+  var ctx = snap.context && snap.context.active ? snap.context.active : {};
+  var cHtml = '<table><tr><th>Field</th><th>Latest by source</th><th></th></tr>';
+  var hasCtx = false;
+  Object.keys(ctx).forEach(function (field) {
+    var info = ctx[field];
+    hasCtx = true;
+    var parts = [];
+    Object.keys(info.by_source || {}).forEach(function (s) {
+      var v = info.by_source[s];
+      parts.push(esc(s) + ': ' + fmt(v.value, field === 'context.utilization' ? 2 : 0) +
+        ' <span class="provenance">' + ago(v.observed_at) + '</span>');
+    });
+    cHtml += '<tr><td>' + esc(field) + '</td><td>' + parts.join('<br>') + '</td><td>' +
+      modeSpan(info.mode) + '</td></tr>';
+  });
+  document.getElementById('context').innerHTML = hasCtx ? cHtml + '</table>' +
+    '<div class="provenance">Active inference context is instantaneous; cumulative session consumption is in attribution above.</div>' :
+    '<div class="empty">No context telemetry.</div>';
+
+  // --- hypothetical governor decisions (advisory only) ---
+  var dec = snap.hypothetical_decisions || [];
+  var dHtml = dec.length ? '<table><tr><th>Action</th><th>Sev</th><th>Reason</th></tr>' :
+    '<div class="empty">No decisions recorded.</div>';
+  dec.forEach(function (d) {
+    dHtml += '<tr><td>' + esc(d.action) + '</td><td>' + fmt(d.severity, 0) +
+      '</td><td>' + esc(d.reason) + '</td></tr>';
+  });
+  document.getElementById('decisions').innerHTML = dHtml + (dec.length ? '</table>' : '') +
+    '<div class="provenance">Advisory records only — no enforcement is performed.</div>';
 })();
 </script>
 </body>
