@@ -24,6 +24,7 @@ Log line patterns (verified 2026-12-21 against profile/logs/agent.log):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Optional
@@ -37,6 +38,16 @@ DONE_RE = re.compile(
     r"rough_tokens=~([\d,]+)")
 BUDGET_RE = re.compile(r"Compression budget[^:]*: prompt=([\d,]+) < threshold=([\d,]+)")
 TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),(\d{3})")
+
+
+def model_epoch(model: str) -> int:
+    """Stable uint32 identity for a model name (deterministic across runs).
+
+    Context measurements taken under different main models are not
+    comparable (limits/behavior differ); consumers use the epoch to scope
+    readings to a single coherent model period.
+    """
+    return int.from_bytes(hashlib.sha256(model.encode("utf-8")).digest()[:4], "big")
 
 
 def _line_epoch(line: str) -> Optional[float]:
@@ -69,6 +80,7 @@ class AgentLogContextScanner:
     def __init__(self, store, path: str):
         self._store = store
         self._path = path
+        self._last_model_epoch: dict[str, int] = {}  # session -> last main_model epoch
 
     def scan(self, result: AdapterResult, now: float) -> int:
         """Process new log bytes; returns records ingested."""
@@ -133,6 +145,37 @@ class AgentLogContextScanner:
                 value=float(value), availability=Availability.MEASURED,
                 confidence=confidence, observed_at=observed_at,
                 source=source, field=field, unit=unit))
+
+        # MODEL EPOCH identity (transition detection): measurements taken
+        # under different main models are not comparable; consumers scope
+        # readings to the latest contiguous epoch. The last epoch is
+        # persisted in the store, not just memory: every collector run
+        # creates a fresh scanner, so in-memory state would miss
+        # transitions that span runs.
+        main_model = rec.get("main_model")
+        if main_model:
+            epoch = model_epoch(str(main_model))
+            result.observations.append(Observation(
+                value=float(epoch), availability=Availability.MEASURED,
+                confidence=0.9, observed_at=observed_at, source=source,
+                field="context.main_model_epoch", unit="identity"))
+            state_key = f"model_epoch:{source}"
+            last = self._last_model_epoch.get(source)
+            if last is None:
+                raw = self._store.get_state(state_key)
+                try:
+                    last = int(raw) if raw is not None else None
+                except ValueError:
+                    last = None
+            if last is None:
+                self._store.set_state(state_key, str(epoch))
+            elif last != epoch:
+                self._store.set_state(state_key, str(epoch))
+                result.observations.append(Observation(
+                    value=1.0, availability=Availability.MEASURED,
+                    confidence=0.9, observed_at=observed_at, source=source,
+                    field="context.model_transition", unit="events"))
+            self._last_model_epoch[source] = epoch
 
         # ACTIVE INFERENCE CONTEXT (instantaneous)
         emit("context.current_tokens", rec.get("current_estimated_tokens"), "tokens")

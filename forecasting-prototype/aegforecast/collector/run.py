@@ -41,7 +41,11 @@ def run_once(config: dict, now: float) -> dict:
     store = TelemetryStore(store_path)
     errors: list[str] = []
     ingested: dict[str, int] = {}
+    observe_cadence = float(config.get("observe_cadence_s", 900))
     try:
+        # --- canonical semantics (consumers must read, not hard-code) -------
+        from .snapshot import LIVE_WINDOW_S
+        store.record_semantics(LIVE_WINDOW_S, observe_cadence)
         # --- Hermes state.db (incremental via rowid cursors) ---------------
         hermes_cfg = config.get("hermes_state_db")
         if hermes_cfg:
@@ -99,7 +103,8 @@ def run_once(config: dict, now: float) -> dict:
                for o in config.get("continuity_ops", [])]
 
         snapshot = build_snapshot(store, now, continuity_ops=ops or None,
-                                   simulated_sources=set(config.get("simulated_sources", [])))
+                                   simulated_sources=set(config.get("simulated_sources", [])),
+                                   observe_cadence_s=observe_cadence)
         snapshot["errors"] = "; ".join(errors) if errors else ""
         snapshot["ingested_this_run"] = ingested
         store.set_state("last_errors", snapshot["errors"])
@@ -150,21 +155,25 @@ def run_once(config: dict, now: float) -> dict:
         snapshot["health"] = store.health()
 
         # --- forecast-vs-actual comparison -----------------------------------
+        # Aggregation uses the LATEST verdict per unique forecast (window
+        # function); full verdict history stays in forecast_outcomes and
+        # transitions surface only the deltas.
         from .compare import compare_forecasts, persist_outcomes, summary
         results = compare_forecasts(store, now)
         persist_outcomes(store, results, now)
+        latest = store.latest_forecast_outcomes()
         snapshot["forecast_vs_actual"] = {
-            "summary": summary(results),
-            "recent": [
-                {"forecast_id": r["forecast"]["id"],
-                 "provider": r["forecast"]["provider"],
-                 "window_id": r["forecast"]["window_id"],
-                 "collected_at": r["forecast"]["collected_at"],
-                 "outcome": r["outcome"],
-                 "predicted_exhaustion_at": r["forecast"]["predicted_exhaustion_at"],
-                 "evidence_at": r["evidence_at"],
+            "summary": summary(latest),
+            "latest": [
+                {"forecast_id": r["forecast_id"], "provider": r["provider"],
+                 "window_id": r["window_id"], "collected_at": r["collected_at"],
+                 "compared_at": r["compared_at"], "status": r["status"],
+                 "observed": r["observed"], "assessment": r["assessment"],
+                 "evidence": r["evidence"], "evidence_at": r["evidence_at"],
+                 "predicted_exhaustion_at": r.get("predicted_exhaustion_at"),
                  "error_s": r["error_s"]}
-                for r in results[-20:]]
+                for r in latest[:20]],
+            "transitions": store.forecast_outcome_transitions(limit=20),
         }
         store.commit()
 

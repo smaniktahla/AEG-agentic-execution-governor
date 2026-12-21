@@ -73,6 +73,10 @@ create table if not exists forecast_outcomes(
     forecast_id integer not null,
     compared_at real not null,
     outcome text not null,
+    status text not null default 'evaluated',
+    observed text not null default 'nothing_observed',
+    assessment text not null default 'undecidable',
+    evidence text not null default 'insufficient',
     evidence_at real,
     evidence_detail text not null default '{}',
     error_s real,
@@ -93,6 +97,10 @@ create index if not exists idx_windows_provider
     on quota_windows(provider, observed_at);
 create index if not exists idx_forecasts_collected
     on forecasts(collected_at);
+create index if not exists idx_windows_provider_window
+    on quota_windows(provider, window_id, observed_at);
+create index if not exists idx_outcomes_forecast_compared
+    on forecast_outcomes(forecast_id, compared_at);
 """
 
 
@@ -109,6 +117,7 @@ class TelemetryStore:
         self.db_path = db_path
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         self.db = sqlite3.connect(db_path)
+        self.db.row_factory = sqlite3.Row  # dict()-able rows; index access still works
         self.db.executescript(_SCHEMA)
         self._migrate()
 
@@ -184,6 +193,28 @@ class TelemetryStore:
                 "alter table forecasts add column predicted_exhaustion_at real")
         if "reset_at" not in cols:
             self.db.execute("alter table forecasts add column reset_at real")
+        ocols = {c[1] for c in
+                 self.db.execute("pragma table_info(forecast_outcomes)").fetchall()}
+        # Layered outcome classification (finding: separate observed outcomes
+        # from predictive correctness and evidence sufficiency). Legacy rows
+        # keep their `outcome` value; new columns default conservatively and
+        # readers fall back to legacy mapping for pre-migration rows.
+        if "status" not in ocols:
+            self.db.execute(
+                "alter table forecast_outcomes add column status text"
+                " not null default 'evaluated'")
+        if "observed" not in ocols:
+            self.db.execute(
+                "alter table forecast_outcomes add column observed text"
+                " not null default 'nothing_observed'")
+        if "assessment" not in ocols:
+            self.db.execute(
+                "alter table forecast_outcomes add column assessment text"
+                " not null default 'undecidable'")
+        if "evidence" not in ocols:
+            self.db.execute(
+                "alter table forecast_outcomes add column evidence text"
+                " not null default 'insufficient'")
 
     # --- queries -----------------------------------------------------------
 
@@ -284,3 +315,68 @@ class TelemetryStore:
             "insert or ignore into governor_decisions(collected_at, action,"
             " severity, reason, details) values(?,?,?,?,?)", rows)
         return self._count("governor_decisions") - before
+
+    def latest_forecast_outcomes(self) -> list[dict]:
+        """Latest verdict per unique forecast (window function, not Python).
+
+        Historical verdicts accumulate in forecast_outcomes; consumers that
+        need a current-state view must use THIS, not a group-by over all rows
+        (which would double-count every re-comparison of the same forecast).
+        """
+        return [dict(r) for r in self.db.execute("""
+            select o.forecast_id, o.compared_at, o.status, o.observed,
+                   o.assessment, o.evidence, o.outcome, o.evidence_at,
+                   o.error_s, f.provider, f.window_id, f.collected_at
+              from forecast_outcomes o
+              join forecasts f on f.id = o.forecast_id
+             where o.id = (select max(o2.id) from forecast_outcomes o2
+                            where o2.forecast_id = o.forecast_id)
+             order by o.compared_at desc
+            """).fetchall()]
+
+    def forecast_outcome_transitions(self, limit: int = 50) -> list[dict]:
+        """Verdict changes over time per forecast, oldest first.
+
+        A transition is recorded when a forecast's latest verdict differs
+        from its previous one. Rows keep their full history; this just
+        surfaces the interesting deltas.
+        """
+        rows = self.db.execute("""
+            select forecast_id, compared_at, status, observed, assessment,
+                   evidence, outcome
+              from forecast_outcomes order by forecast_id, compared_at
+            """).fetchall()
+        transitions: list[dict] = []
+        last: dict[int, dict] = {}
+        for r in rows:
+            d = dict(r)
+            prev = last.get(d["forecast_id"])
+            if prev is None or any(
+                    d[k] != prev[k] for k in ("status", "observed", "assessment",
+                                              "evidence")):
+                transitions.append(d)
+            last[d["forecast_id"]] = d
+        return transitions[-limit:]
+
+    def semantics(self) -> dict:
+        """Canonical telemetry semantics persisted by the collector.
+
+        Consumers (dashboard, ralf-web) MUST read these rather than
+        hard-code their own window thresholds, so live/historical/simulated
+        boundaries stay consistent across all consumers.
+        """
+        out = {}
+        for key, cast in (("live_window_s", float), ("observe_cadence_s", float),
+                          ("schema_version", int)):
+            raw = self.get_state(f"semantics.{key}")
+            try:
+                out[key] = cast(raw) if raw is not None else None
+            except ValueError:
+                out[key] = None
+        return out
+
+    def record_semantics(self, live_window_s: float, observe_cadence_s: float,
+                         schema_version: int = 1) -> None:
+        self.set_state("semantics.live_window_s", str(live_window_s))
+        self.set_state("semantics.observe_cadence_s", str(observe_cadence_s))
+        self.set_state("semantics.schema_version", str(schema_version))

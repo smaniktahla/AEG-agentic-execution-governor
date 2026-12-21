@@ -121,6 +121,34 @@ class TestContextScanner(unittest.TestCase):
         self.assertEqual(len(result.observations), 0)
         self.assertTrue(result.errors_or_empty())
 
+    # ---- model epoch tracking (transition detection) -----------------------
+
+    def test_model_epoch_emitted_and_transition_detected(self):
+        from aegforecast.collector.context_telemetry import model_epoch
+        line_a = TELEMETRY_LINE.replace('"aux_model":"Qwen4-35B-A3B"',
+                                        '"main_model":"Model-A","aux_model":"Model-A"')
+        line_b = TELEMETRY_LINE.replace('"aux_model":"Qwen4-35B-A3B"',
+                                        '"main_model":"Model-B","aux_model":"Model-B"')
+        self._write([line_a])
+        self._scan(NOW)
+        fields = dict(self._fields())
+        self.assertEqual(fields.get("context.main_model_epoch"),
+                         float(model_epoch("Model-A")))
+        self.assertNotIn("context.model_transition", fields)
+
+        with open(self.log_path, "a") as f:
+            f.write(line_b + "\n")
+        self._scan(NOW + 10)
+        fields = dict(self._fields())
+        self.assertEqual(fields.get("context.main_model_epoch"),
+                         float(model_epoch("Model-B")))
+        self.assertEqual(fields.get("context.model_transition"), 1.0)
+
+    def test_model_epoch_deterministic(self):
+        from aegforecast.collector.context_telemetry import model_epoch
+        self.assertEqual(model_epoch("Qwen4-35B-A3B"), model_epoch("Qwen4-35B-A3B"))
+        self.assertNotEqual(model_epoch("Model-A"), model_epoch("Model-B"))
+
 
 if __name__ == "__main__":
     unittest.main()

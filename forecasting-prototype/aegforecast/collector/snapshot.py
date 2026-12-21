@@ -38,17 +38,25 @@ def _freshness(observed_at: Optional[float], now: float) -> Optional[float]:
 
 def build_snapshot(store: TelemetryStore, now: float,
                    continuity_ops: Optional[list[ContinuityOp]] = None,
-                   simulated_sources: Optional[set[str]] = None) -> dict:
+                   simulated_sources: Optional[set[str]] = None,
+                   observe_cadence_s: float = 900.0) -> dict:
     """Build the normalized snapshot dict from the store."""
     simulated_sources = simulated_sources or set()
     windows = store.latest_windows(limit=200)
     sources = store.distinct_sources()
 
     snapshot: dict = {
-        "schema_version": 1,
+        "schema_version": 2,
         "collected_at": now,
         "generated_by": "aegforecast.collector.snapshot",
         "modes_legend": ["live", "historical", "simulated", "unknown"],
+        "semantics": {
+            "live_window_s": LIVE_WINDOW_S,
+            "observe_cadence_s": observe_cadence_s,
+            "note": ("Canonical thresholds. Consumers (dashboard, ralf-web) "
+                     "MUST read these rather than hard-code their own, so "
+                     "live/historical/simulated boundaries stay consistent."),
+        },
         "windows": [],
         "rates": {},
         "reserves": None,

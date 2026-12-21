@@ -239,28 +239,39 @@ _TEMPLATE = """<!DOCTYPE html>
   document.getElementById('decisions').innerHTML = dHtml + (dec.length ? '</table>' : '') +
     '<div class="provenance">Advisory records only — no enforcement is performed.</div>';
 
-  // --- forecast vs actual ---
+  // --- forecast vs actual (layered: observed / assessment / evidence) ---
   var fva = snap.forecast_vs_actual;
   if (!fva) {
     document.getElementById('fva').innerHTML = '<div class="empty">No forecast history yet.</div>';
   } else {
     var s = fva.summary;
-    var fHtml = '<table><tr><th>Outcome</th><th>Count</th></tr>';
-    Object.keys(s.counts || {}).forEach(function (k) {
-      fHtml += '<tr><td>' + esc(k) + '</td><td>' + s.counts[k] + '</td></tr>';
+    var fHtml = '<table><tr><th>Layer</th><th>Counts</th></tr>';
+    ['status', 'observed', 'assessment', 'evidence'].forEach(function (layer) {
+      var parts = [];
+      Object.keys((s.counts || {})[layer] || {}).forEach(function (k) {
+        parts.push(esc(k) + ': ' + s.counts[layer][k]);
+      });
+      fHtml += '<tr><td><b>' + layer + '</b></td><td>' +
+        (parts.length ? parts.join(' · ') : '<span class="unk">none</span>') + '</td></tr>';
     });
-    fHtml += '<tr><td><b>Evaluated</b></td><td><b>' + (s.evaluated === null ?
-      '<span class="unk">UNKNOWN</span>' : s.evaluated) + '</b></td></tr>' +
+    fHtml += '<tr><td><b>graded</b></td><td>' + (s.graded === null ?
+      '<span class="unk">UNKNOWN</span>' : s.graded) + ' / ' + s.total + '</td></tr>' +
       '<tr><td>Mean abs error</td><td>' + (s.mean_abs_error_s === null ?
       '<span class="unk">UNKNOWN</span>' : fmt(s.mean_abs_error_s / 3600, 1) + 'h') +
-      '</td></tr></table><table><tr><th>Window</th><th>Outcome</th><th>Error</th></tr>';
-    (fva.recent || []).forEach(function (r) {
-      fHtml += '<tr><td>' + esc(r.provider + '/' + r.window_id.slice(0, 24)) + '</td><td>' +
-        esc(r.outcome) + '</td><td>' + (r.error_s === null ?
-        '<span class="unk">UNKNOWN</span>' : fmt(r.error_s / 3600, 1) + 'h') + '</td></tr>';
+      '</td></tr></table><table><tr><th>Window</th><th>Status</th><th>Observed</th>' +
+      '<th>Assessment</th><th>Evidence</th><th>Error</th></tr>';
+    (fva.latest || []).forEach(function (r) {
+      fHtml += '<tr><td>' + esc(r.provider + '/' + String(r.window_id).slice(0, 24)) +
+        '</td><td>' + esc(r.status) + '</td><td>' + esc(r.observed) + '</td><td>' +
+        esc(r.assessment) + '</td><td>' + esc(r.evidence) + '</td><td>' +
+        (r.error_s === null ? '<span class="unk">UNKNOWN</span>' :
+        fmt(r.error_s / 3600, 1) + 'h') + '</td></tr>';
     });
+    var nTrans = (fva.transitions || []).length;
     document.getElementById('fva').innerHTML = fHtml + '</table>' +
-      '<div class="provenance">no_evidence = absence of follow-up data, not confirmation; missed = horizon passed unevidenced.</div>';
+      '<div class="provenance">Latest verdict per forecast (' + nTrans +
+      ' transitions tracked). Absence of evidence is not confirmation; ' +
+      'undecidable is never reported as correct or incorrect.</div>';
   }
 })();
 </script>
