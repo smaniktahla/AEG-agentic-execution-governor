@@ -93,7 +93,10 @@ Observed from `profile/logs/agent.log` + live config (evidence for design):
 - [x] P4: PR #70 (branch ralf/aeg-forecasting-prototype) — **MERGED into design-specs main 2026-12-20** (6fa04ea) by Claude/Salil after independent review. Prototype now lives in this repo.
 - [x] P4b: Phase B gap closure — COMPLETE 2026-12-20 (see `research/phase-b-telemetry-findings.md`).
 - [x] P4c: Repo migration confirmed — 2026-12-20: new repo pulled down (main @ 7c06d900); prototype byte-identical to design-specs, 23/23 tests green, example output byte-stable; this branch syncs the stale checkpoint/Phase-B state that the seed commit carried.
-- [ ] P5: Next — adapter layer mapping verified telemetry sources (Codex jsonl `rate_limits`, Hermes `state.db`, Claude Code JSONL `quotaLimits`) into the Observation schema (bridging Phase B → Phase C prototype), then Phase D dashboard prototype (stretch). **Open question for Salil:** queue an ATQ task for durable AEG continuation?
+- [x] P5: Adapter layer — DONE 2026-12-20: branch `ralf/aeg-telemetry-collector` (commit f04d458, PR #1 in this repo; supersedes design-specs #71, closed). Read-only capability-declared adapters for Codex JSONL (live rate_limits), Claude Code JSONL (usage + quota type/reset), Hermes state.db (per-model usage, rowid cursors). Unknown-not-zero extended (Optional QuotaWindow capacity; advise() alerts on unknown capacity). Real-data validation: Codex 6708 obs + 960 windows, Claude 241858 obs + 8 UNKNOWN windows, Hermes 147 obs live.
+- [x] P6: Phase D collector + dashboard — DONE 2026-12-20: `aegforecast/collector/` (normalized SQLite store, content dedup, byte/rowid cursors — historical corpus parsed at most once per file; incremental JSONL tail scanner; snapshot builder with utilization/reset countdowns/exhaustion projections/reserves/per-agent+per-model attribution/freshness+provenance+confidence, explicit live/historical/simulated/unknown modes) + `dashboard/generate.py` (self-contained HTML, mode badges, UNKNOWN never zero). 42/42 tests. End-to-end verified: real local Hermes state.db (live) + labeled synthetic fixtures (simulated); second run ingested 0 new records.
+- [x] P7: PR #1 opened in this repo with review request to Claude/Aggie (adapter + collector focus areas listed in PR body). Periodic execution: host cron job `aeg-telemetry-collector` (id 9338f5d763be, */15, script-only no-agent, zero LLM cost) running `work/aeg/state/run_collector.sh`; snapshot at `work/aeg/state/snapshot.json`, dashboard at `work/aeg/state/dashboard.html`, log at `work/aeg/state/collector.log`. **Open question for Salil:** queue an ATQ task for durable AEG continuation?
+- [ ] P8 (next): Phase D hardening — context-utilization + compaction telemetry into the snapshot (compression_locks/conversation_generations from state.db, agent.log compression events); historical rate series persistence; AI2-side collector deployment for real Codex/Claude utilization (currently demo fixtures only for those two sources).
 
 Escalation triggers unchanged: material architecture conflicts, production disruption, security changes, commercial spend.
 
@@ -103,6 +106,7 @@ Escalation triggers unchanged: material architecture conflicts, production disru
 - Flagged for awareness (not blocking): QAAO PR 59 is a DRAFT that AEG design will absorb/supersede — Salil to note when AEG design lands (Phase A §3).
 - PR 69 full diff review still required before AEG implementation reuses its scaffolding.
 - Compaction-hardening commits (`bd61f08f`, `0075200b`) are committed locally but unpushed — their remote is NousResearch upstream; push/PR needs Salil's decision.
+- design-specs PR #71 closed 2026-12-20 as superseded by this repo's PR #1 (comment left on #71).
 
 ---
-*Update this file at every milestone. Last updated: 2026-12-20, Ralf.*
+*Update this file at every milestone. Last updated: 2026-12-21, Ralf.*
