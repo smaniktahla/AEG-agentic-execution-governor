@@ -8,17 +8,21 @@ Every adapter:
 - never zero-fills missing data (None => no observation / UNKNOWN window);
 - never extracts credentials or calls commercial APIs.
 
-Verified sources (Phase B): Codex rollout JSONL (live rate_limits), Claude
-Code session JSONL (usage + quota type/reset), Hermes state.db (per-model
-usage). Antigravity confirmed NOT a token source (negative finding).
+Verified sources: Codex rollout JSONL (live rate_limits), Claude Code session
+JSONL (usage + quota type/reset), Hermes state.db (per-model usage), and
+Antigravity CLI transcripts (per-step tokens + model; CORRECTS Phase B's
+negative finding — see research/antigravity-telemetry-investigation.md).
+Antigravity yields attribution/rates only; it logs NO quota windows.
 """
 
 from .base import AdapterCapabilities, AdapterResult, TelemetryAdapter
+from .antigravity_transcript import AntigravityTranscriptAdapter
 from .claude_jsonl import ClaudeJsonlAdapter
 from .codex_jsonl import CodexJsonlAdapter
 from .hermes_state import HermesStateAdapter
 
 __all__ = [
     "AdapterCapabilities", "AdapterResult", "TelemetryAdapter",
-    "ClaudeJsonlAdapter", "CodexJsonlAdapter", "HermesStateAdapter",
+    "AntigravityTranscriptAdapter", "ClaudeJsonlAdapter", "CodexJsonlAdapter",
+    "HermesStateAdapter",
 ]

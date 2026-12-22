@@ -10,7 +10,7 @@ cursor) resets that file to full rescan rather than silently skipping.
 
 from __future__ import annotations
 
-import glob
+import fnmatch
 import json
 import os
 from typing import Callable, Iterator, Optional
@@ -75,6 +75,30 @@ class JsonlTailScanner:
         return count
 
 
+def discover_jsonl_files(root: str, pattern: str) -> list[str]:
+    """List files under root matching a glob-style ``pattern``.
+
+    Uses ``os.walk`` rather than ``glob`` so hidden directories are
+    traversed. This matters: glob's ``**`` silently skips dot-directories,
+    and Antigravity transcripts live under ``.system_generated`` — a glob
+    scan would find zero of them. Matching reproduces glob's ``**``
+    semantics, including a zero-directory prefix (a file sitting directly
+    at root still matches ``**/<name>``). Deterministic sorted order.
+    """
+    matches: list[str] = []
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for fname in filenames:
+            full = os.path.join(dirpath, fname)
+            rel = os.path.relpath(full, root)
+            if fnmatch.fnmatch(rel, pattern):
+                matches.append(full)
+            elif pattern.startswith("**/") and fnmatch.fnmatch(
+                    fname, pattern[3:]):
+                # zero-directory prefix: file at root matching the suffix
+                matches.append(full)
+    return sorted(matches)
+
+
 def scan_jsonl_root(root: str, store: TelemetryStore,
                     process: Callable[[dict, AdapterResult], None],
                     result: AdapterResult, pattern: str = "**/*.jsonl",
@@ -82,7 +106,7 @@ def scan_jsonl_root(root: str, store: TelemetryStore,
     """Incrementally scan a tree of JSONL files. Returns per-path counts."""
     counts: dict[str, int] = {}
     scanner = JsonlTailScanner(store)
-    paths = sorted(glob.glob(os.path.join(root, pattern), recursive=True))
+    paths = discover_jsonl_files(root, pattern)
     for path in paths[-max_files:]:
         counts[path] = scanner.scan(path, process, result)
     return counts
