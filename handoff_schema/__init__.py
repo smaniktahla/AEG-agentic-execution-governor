@@ -28,6 +28,7 @@ from .schema import (  # noqa: F401
     VerifiedFact,
     canonical_json,
 )
+from .render import render, render_file  # noqa: F401
 from .validate import (  # noqa: F401
     SCHEMA_VERSION,
     SUPPORTED_VERSIONS,
@@ -71,4 +72,7 @@ __all__ = [
     "validate_directory",
     "validate_file",
     "validate_set",
+    # render (human-readable projection)
+    "render",
+    "render_file",
 ]
