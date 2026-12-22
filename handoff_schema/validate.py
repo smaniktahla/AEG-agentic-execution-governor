@@ -11,22 +11,32 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 
-SCHEMA_VERSION = "1.0"
-SUPPORTED_VERSIONS = frozenset({"1.0"})
+try:  # package context (imported, or `python3 -m handoff_schema.validate`)
+    from .schema import (
+        BLOCKER_GATE_VALUES,
+        REQUIRED_TOP_FIELDS,
+        SCHEMA_VERSION,
+        SUPPORTED_VERSIONS,
+        WORKTREE_VALUES,
+    )
+except ImportError:  # direct-script context (`python3 handoff_schema/validate.py`)
+    import os as _os
+    import sys as _sys
+
+    _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+    from handoff_schema.schema import (
+        BLOCKER_GATE_VALUES,
+        REQUIRED_TOP_FIELDS,
+        SCHEMA_VERSION,
+        SUPPORTED_VERSIONS,
+        WORKTREE_VALUES,
+    )
 
 _HANDOFF_ID_RE = re.compile(r"^[0-9a-f]{8}$")
 # <agent>:<model> — reuses the Observation.source convention.
 _CREATED_BY_RE = re.compile(r"^[a-z][a-z0-9_-]*:[a-z0-9._-]+$")
-_GATE_VALUES = frozenset({"owner", "agent", "external"})
-
-_REQUIRED_TOP = frozenset({
-    "schema_version", "handoff_id", "created_at", "created_by", "supersedes",
-    "status", "task", "repository_state", "progress", "epistemics",
-    "open_questions", "blockers", "acceptance_criteria", "resume", "authority",
-    "provenance",
-})
 
 
 class HandoffError(Exception):
@@ -60,7 +70,7 @@ def validate(doc: Any) -> bool:
              f"unsupported {sv!r}; supported {sorted(SUPPORTED_VERSIONS)}")
 
     # Rule 2 — required top-level keys + basic types.
-    missing = sorted(_REQUIRED_TOP - set(doc.keys()))
+    missing = sorted(REQUIRED_TOP_FIELDS - set(doc.keys()))
     _require(not missing, "required-keys", "$", f"missing {missing}")
     for key in ("task", "repository_state", "progress", "epistemics", "resume",
                 "authority", "provenance"):
@@ -81,7 +91,7 @@ def validate(doc: Any) -> bool:
     # Rule 5 — dirty worktree requires listed uncommitted paths.
     rs = doc["repository_state"]
     wt = rs.get("worktree")
-    _require(wt in ("clean", "dirty"), "worktree-enum", "$.repository_state.worktree",
+    _require(wt in WORKTREE_VALUES, "worktree-enum", "$.repository_state.worktree",
              f"must be 'clean' or 'dirty', got {wt!r}")
     if wt == "dirty":
         up = rs.get("uncommitted_paths")
@@ -113,8 +123,8 @@ def validate(doc: Any) -> bool:
     # Rule 9 — blocker gate enum.
     for i, b in enumerate(doc["blockers"]):
         gate = b.get("gate") if isinstance(b, dict) else None
-        _require(gate in _GATE_VALUES, "blocker-gate", f"$.blockers[{i}]",
-                 f"gate must be one of {sorted(_GATE_VALUES)}, got {gate!r}")
+        _require(gate in BLOCKER_GATE_VALUES, "blocker-gate", f"$.blockers[{i}]",
+                 f"gate must be one of {sorted(BLOCKER_GATE_VALUES)}, got {gate!r}")
 
     # Rule 8 — authority never expanded (hard invariant).
     auth = doc["authority"]
@@ -133,6 +143,39 @@ def load(path: str) -> Any:
 
 def validate_file(path: str) -> bool:
     return validate(load(path))
+
+
+def validate_set(docs: Iterable[Any]) -> bool:
+    """Rule 10 — validate a *set* of handoff documents together.
+
+    Each document must individually pass ``validate()``, and no two documents in the
+    set may share a ``handoff_id`` (the id is a handoff's identity; two documents
+    claiming it are a collision). Deterministic: raises on the first violation in
+    document order.
+    """
+    seen: set[str] = set()
+    for i, doc in enumerate(docs):
+        validate(doc)  # individual structural validity first
+        hid = doc.get("handoff_id") if isinstance(doc, dict) else None
+        if isinstance(hid, str):
+            if hid in seen:
+                raise HandoffError("duplicate-handoff-id", f"$[{i}].handoff_id",
+                                   f"handoff_id {hid!r} appears more than once in the set")
+            seen.add(hid)
+    return True
+
+
+def validate_directory(path: str) -> bool:
+    """Validate every ``*.json`` file in *path* as one set (rule 10 across files).
+
+    File order is sorted for determinism. Hidden subdirectories are not traversed
+    (handoff files live directly in the handoff dir).
+    """
+    import glob
+    import os
+
+    docs = [load(fp) for fp in sorted(glob.glob(os.path.join(path, "*.json")))]
+    return validate_set(docs)
 
 
 def main(argv: list[str]) -> int:
