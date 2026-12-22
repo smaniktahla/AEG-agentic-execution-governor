@@ -2,7 +2,7 @@
 
 **Author: Ralf (Hermes/Qwen4-35B-A3B)**
 **Date: 2026-12-22**
-**Status: DRAFT for owner review**
+**Status: APPROVED 2026-12-22 (Salil)** — schema v1.0, storage framework, canonical format, and promotion granularity all confirmed.
 **Companion:** `research/handoff-schema-investigation.md` (the evidence base)
 
 ---
@@ -192,15 +192,18 @@ marker. This keeps the human view consistent with what other agents already read
   efforts intersect only at the `handoff_id`/`marker` interface — deliberately minimal
   so neither blocks the other.
 
-## 8. Open design questions (for owner)
+## 8. Design decisions — RESOLVED (approved by Salil, 2026-12-22)
 
-1. **Storage location:** handoffs as files in the task's repo (e.g. `.aeg/handoffs/`),
-   or a dedicated location indexed by ATQ? (Proposal: repo-local `.aeg/handoffs/<id>.json`
-   so they version with the code, plus an ATQ-link for discovery.)
-2. **YAML vs JSON canonical:** proposal is JSON (deterministic, hash-stable); confirm no
-   preference for YAML.
-3. **Promotion audit:** should `claimed → verified` promotions append a short
-   `promotion_log`, or is `verified_at` + `evidence` sufficient?
+1. **Storage location — APPROVED:** repo-local `.aeg/handoffs/<id>.json`, versioning with
+   the code, plus an ATQ link (`task.atq_id`) for discovery. No dedicated external store.
+2. **Canonical format — APPROVED:** JSON (deterministic, hash-stable). The Markdown human
+   view is a generated projection of the same document, never stored separately.
+3. **Promotion audit — APPROVED:** `verified_at` + `evidence` are sufficient; no separate
+   `promotion_log`. A `claimed → verified` promotion is recorded by adding `evidence` and
+   setting `verified_at` on the entry itself.
+
+*All three were proposed with recommendations and confirmed by Salil on 2026-12-22. The
+schema is no longer a draft; epics E1–E6 are unblocked to implement.*
 
 ---
 *This proposal reuses the surfaces catalogued in `research/handoff-schema-investigation.md`
