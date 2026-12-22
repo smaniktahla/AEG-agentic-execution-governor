@@ -7,6 +7,27 @@ reassign an in-flight task without the original conversation history.
 See design/handoff-schema.md for the schema and design/handoff-schema-epic.md for the
 implementation epic + acceptance tests.
 """
+from .schema import (  # noqa: F401
+    BLOCKER_GATE_VALUES,
+    CONFIDENCE_VALUES,
+    REQUIRED_TOP_FIELDS,
+    STATUS_VALUES,
+    WORKTREE_VALUES,
+    Authority,
+    Assumption,
+    Blocker,
+    Claim,
+    Decision,
+    Epistemics,
+    Handoff,
+    Provenance,
+    Progress,
+    RepositoryState,
+    Resume,
+    Task,
+    VerifiedFact,
+    canonical_json,
+)
 from .validate import (  # noqa: F401
     SCHEMA_VERSION,
     SUPPORTED_VERSIONS,
@@ -14,15 +35,40 @@ from .validate import (  # noqa: F401
     load,
     main,
     validate,
+    validate_directory,
     validate_file,
+    validate_set,
 )
 
 __all__ = [
+    # schema (typed structure + constants)
+    "Authority",
+    "Assumption",
+    "Blocker",
+    "BLOCKER_GATE_VALUES",
+    "Claim",
+    "CONFIDENCE_VALUES",
+    "Decision",
+    "Epistemics",
+    "Handoff",
+    "Provenance",
+    "Progress",
+    "RepositoryState",
+    "REQUIRED_TOP_FIELDS",
+    "Resume",
+    "STATUS_VALUES",
+    "Task",
+    "VerifiedFact",
+    "WORKTREE_VALUES",
+    "canonical_json",
+    # validate (rules)
     "SCHEMA_VERSION",
     "SUPPORTED_VERSIONS",
     "HandoffError",
     "load",
     "main",
     "validate",
+    "validate_directory",
     "validate_file",
+    "validate_set",
 ]

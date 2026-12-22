@@ -14,7 +14,13 @@ import json
 import os
 import unittest
 
-from handoff_schema import HandoffError, validate
+from handoff_schema import (
+    Handoff,
+    HandoffError,
+    canonical_json,
+    validate,
+    validate_set,
+)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_HANDOFF = os.path.join(REPO_ROOT, ".aeg", "handoffs", "96661339.json")
@@ -138,6 +144,53 @@ class TestBlockerGate(unittest.TestCase):
         with self.assertRaises(HandoffError) as ctx:
             validate(doc)
         self.assertEqual(ctx.exception.rule, "blocker-gate")
+
+
+class TestRequiredKeys(unittest.TestCase):
+    def test_t2b_missing_required_key_rejected(self):
+        # Rule 2: every required top-level key must be present.
+        doc = load_real()
+        del doc["resume"]
+        with self.assertRaises(HandoffError) as ctx:
+            validate(doc)
+        self.assertEqual(ctx.exception.rule, "required-keys")
+        self.assertIn("resume", ctx.exception.detail)
+
+    def test_t2c_object_key_wrong_type_rejected(self):
+        # Rule 2: object-valued keys must actually be objects.
+        doc = load_real()
+        doc["task"] = "not-an-object"
+        with self.assertRaises(HandoffError) as ctx:
+            validate(doc)
+        self.assertEqual(ctx.exception.rule, "type")
+
+
+class TestDuplicateHandoffId(unittest.TestCase):
+    def test_t10b_duplicate_handoff_id_in_set_rejected(self):
+        # Rule 10: no two documents in a set may share a handoff_id.
+        a = load_real()
+        b = load_real()  # same handoff_id (96661339)
+        with self.assertRaises(HandoffError) as ctx:
+            validate_set([a, b])
+        self.assertEqual(ctx.exception.rule, "duplicate-handoff-id")
+
+    def test_t10c_distinct_handoff_ids_ok(self):
+        a = load_real()
+        b = load_real()
+        b["handoff_id"] = "11111111"  # distinct, still valid format
+        self.assertTrue(validate_set([a, b]))
+
+
+class TestSchemaRoundTrip(unittest.TestCase):
+    def test_from_dict_to_dict_lossless(self):
+        d = load_real()
+        h = Handoff.from_dict(d)
+        self.assertEqual(h.to_dict(), d)
+
+    def test_canonical_json_deterministic(self):
+        h = Handoff.from_dict(load_real())
+        again = Handoff.from_dict(h.to_dict())
+        self.assertEqual(canonical_json(h.to_dict()), canonical_json(again.to_dict()))
 
 
 if __name__ == "__main__":
