@@ -4,8 +4,9 @@ Author: Ralf (Hermes/Qwen4-35B-A3B)
 Run: python3 -m unittest discover -s tests -v   (from prototype root)
 
 Covers: capability gating (read-only), unknown-not-zero invariants,
-per-source parsing (Codex JSONL, Claude Code JSONL, Hermes state.db),
-determinism, and honest error reporting for missing sources.
+per-source parsing (Codex JSONL, Claude Code JSONL, Hermes state.db,
+Antigravity CLI transcripts), determinism, and honest error reporting
+for missing sources.
 """
 
 import json
@@ -16,7 +17,8 @@ import unittest
 from pathlib import Path
 
 from aegforecast.adapters import (
-    ClaudeJsonlAdapter, CodexJsonlAdapter, HermesStateAdapter,
+    AntigravityTranscriptAdapter, ClaudeJsonlAdapter, CodexJsonlAdapter,
+    HermesStateAdapter,
 )
 from aegforecast import advise, shared_pool_remaining, window_remaining, Advise
 
@@ -203,6 +205,106 @@ class TestHermesAdapter(unittest.TestCase):
     def test_deterministic(self):
         again = HermesStateAdapter(self.db_path).collect(NOW)
         self.assertEqual(self.result.observations, again.observations)
+
+
+class TestAntigravityAdapter(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        records = [
+            # token-bearing PLANNER_RESPONSE record (real Antigravity shape)
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "status": "DONE", "created_at": "2026-11-15T19:15:26Z",
+             "model": "gemini-4-neon-high", "input_tokens": 12680,
+             "cache_read_tokens": 8693, "output_tokens": 252},
+            # multi-model: Antigravity routing to a Claude model
+            {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "status": "DONE", "created_at": "2026-11-16T10:00:00Z",
+             "model": "claude-sonnet-5-5-medium", "input_tokens": 500,
+             "cache_read_tokens": 0, "output_tokens": 100},
+            # non-token record (user input) -> must yield nothing
+            {"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+             "status": "DONE", "created_at": "2026-11-16T10:00:01Z",
+             "content": "hello"},
+            # token record with no created_at -> falls back to collected_at
+            {"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "status": "DONE", "model": "gemini-3.8-flash-high",
+             "input_tokens": 42, "output_tokens": 7},
+            # token record with no model -> source antigravity:unknown
+            {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE",
+             "status": "DONE", "created_at": "2026-11-16T10:00:02Z",
+             "input_tokens": 9, "cache_read_tokens": 0, "output_tokens": 3},
+            {"not_json": True},  # malformed line skipped, not crash
+        ]
+        # Real Antigravity layout: transcripts live under a HIDDEN directory.
+        write_jsonl(Path(self.tmp),
+                    "conv-abc/.system_generated/logs/transcript.jsonl", records)
+        self.adapter = AntigravityTranscriptAdapter(self.tmp)
+        self.result = self.adapter.collect(NOW)
+
+    def test_finds_transcripts_under_hidden_directory(self):
+        # Regression guard: glob's ** skips dot-directories, so without the
+        # os.walk-based discovery this would find ZERO files and silently
+        # ingest nothing.
+        self.assertGreater(len(self.result.observations), 0)
+
+    def test_capability_declaration_is_read_only(self):
+        caps = self.adapter.capabilities
+        self.assertTrue(caps.supports("observation:tokens.input"))
+        self.assertTrue(caps.supports("observation:tokens.cache_read"))
+        self.assertTrue(caps.supports("observation:tokens.output"))
+        # Antigravity has no cache_write / reasoning / quota capability
+        self.assertFalse(caps.supports("observation:tokens.cache_write"))
+        self.assertFalse(caps.supports("observation:quota.used_percent"))
+        self.assertFalse(caps.supports("control:serialize"))
+        self.assertEqual(caps.control_actions, frozenset())
+
+    def test_token_observations_keyed_by_agent_not_vendor(self):
+        by_source_field = {(o.source, o.field): o.value
+                           for o in self.result.observations}
+        self.assertEqual(
+            by_source_field[("antigravity:gemini-4-neon-high", "tokens.input")],
+            12680.0)
+        self.assertEqual(
+            by_source_field[("antigravity:gemini-4-neon-high",
+                             "tokens.cache_read")], 8693.0)
+        self.assertEqual(
+            by_source_field[("antigravity:gemini-4-neon-high", "tokens.output")],
+            252.0)
+        # Claude-routed call stays under agent=antigravity — it must NOT
+        # double-count against a separate Claude Code source.
+        self.assertEqual(
+            by_source_field[("antigravity:claude-sonnet-5-5-medium",
+                             "tokens.input")], 500.0)
+
+    def test_no_quota_windows_emitted(self):
+        # Antigravity logs NO quota windows; windows stay empty (not zero-filled)
+        self.assertEqual(self.result.windows, [])
+
+    def test_non_token_records_yield_nothing(self):
+        input_obs = [o for o in self.result.observations
+                     if o.field == "tokens.input"]
+        # records 1,2,4,5 carry input_tokens; record 3 is USER_INPUT
+        self.assertEqual(len(input_obs), 4)
+
+    def test_model_and_timestamp_fallbacks(self):
+        by_source_field = {(o.source, o.field): o
+                           for o in self.result.observations}
+        # no model -> antigravity:unknown
+        self.assertIn(("antigravity:unknown", "tokens.input"), by_source_field)
+        # no created_at -> observed_at falls back to collected_at (NOW)
+        no_ts = by_source_field[("antigravity:gemini-3.8-flash-high",
+                                 "tokens.input")]
+        self.assertEqual(no_ts.observed_at, NOW)
+
+    def test_deterministic(self):
+        again = AntigravityTranscriptAdapter(self.tmp).collect(NOW)
+        self.assertEqual(self.result.observations, again.observations)
+
+    def test_missing_source_reports_error_not_zeros(self):
+        empty = AntigravityTranscriptAdapter(tempfile.mkdtemp()).collect(NOW)
+        self.assertEqual(len(empty.observations), 0)
+        self.assertFalse(empty.errors_or_empty())
 
 
 if __name__ == "__main__":

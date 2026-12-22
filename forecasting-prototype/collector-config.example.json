@@ -1,5 +1,5 @@
 {
-  "_comment": "AEG collector config — SYNTHETIC/demo paths. Copy and point at real read-only sources. Observation-only: the collector never writes to source systems.",
+  "_comment": "AEG collector config — SYNTHETIC/demo paths for codex/claude. Copy and point at real read-only sources. Observation-only: the collector never writes to source systems. antigravity_brain_root is an optional REAL source (no synthetic fixture exists); it yields attribution/rates only and logs NO quota windows.",
   "store_path": "~/hermes-ralf-webapp/work/aeg/state/telemetry.db",
   "snapshot_path": "~/hermes-ralf-webapp/work/aeg/state/snapshot.json",
   "hermes_state_db": {
@@ -7,6 +7,7 @@
   },
   "codex_sessions_root": "~/hermes-ralf-webapp/work/aeg/fixtures/demo-codex-sessions",
   "claude_projects_root": "~/hermes-ralf-webapp/work/aeg/fixtures/demo-claude-projects",
+  "antigravity_brain_root": "~/.gemini/antigravity-cli/brain",
   "simulated_sources": [],
   "continuity_ops": [
     {"kind": "checkpoint", "estimated_cost": 500, "note": "state write"},

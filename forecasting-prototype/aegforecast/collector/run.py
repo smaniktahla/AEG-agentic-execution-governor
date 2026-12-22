@@ -22,7 +22,8 @@ import os
 import sys
 import time
 
-from ..adapters import ClaudeJsonlAdapter, CodexJsonlAdapter, HermesStateAdapter
+from ..adapters import (AntigravityTranscriptAdapter, ClaudeJsonlAdapter,
+                        CodexJsonlAdapter, HermesStateAdapter)
 from ..adapters.base import AdapterResult
 from ..types import ContinuityOp
 from . import build_snapshot
@@ -62,12 +63,14 @@ def run_once(config: dict, now: float) -> dict:
                     store.set_state(f"hermes_{key}", str(result.cursors[key]))
             errors.extend(result.errors)
 
-        # --- Codex / Claude JSONL roots (incremental via byte cursors) ------
+        # --- Codex / Claude / Antigravity JSONL roots (byte cursors) ---------
         from .ingest import scan_jsonl_root
 
-        for kind, root_key, adapter_cls in (
-                ("codex", "codex_sessions_root", CodexJsonlAdapter),
-                ("claude", "claude_projects_root", ClaudeJsonlAdapter)):
+        for kind, root_key, adapter_cls, pattern in (
+                ("codex", "codex_sessions_root", CodexJsonlAdapter, "**/*.jsonl"),
+                ("claude", "claude_projects_root", ClaudeJsonlAdapter, "**/*.jsonl"),
+                ("antigravity", "antigravity_brain_root",
+                 AntigravityTranscriptAdapter, "**/transcript.jsonl")):
             root = config.get(root_key)
             if not root:
                 continue
@@ -79,7 +82,7 @@ def run_once(config: dict, now: float) -> dict:
             def process(record: dict, res: AdapterResult, _a=adapter, _now=now) -> None:
                 _a.process_record(record, _now, res)
 
-            counts = scan_jsonl_root(root, store, process, inc)
+            counts = scan_jsonl_root(root, store, process, inc, pattern=pattern)
             store.insert_observations(inc.observations, now)
             store.insert_windows(inc.windows, now)
             errors.extend(inc.errors)
