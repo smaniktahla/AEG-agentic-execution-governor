@@ -123,7 +123,8 @@ _TEMPLATE = """<!DOCTYPE html>
   document.getElementById('gen').textContent = snap.generated_by;
 
   // --- quota windows ---
-  var wHtml = snap.windows.length ? '<table><tr><th>Window</th><th>Utilization</th>' +
+  var wHtml = snap.windows.length ? '<table><tr><th>Window</th><th>Billing</th>' +
+    '<th>Utilization</th>' +
     '<th>Reset</th><th>Exhaustion</th><th>Rate basis</th><th></th></tr>' : '<div class="empty">No quota windows collected.</div>';
   snap.windows.forEach(function (w) {
     var util = w.utilization;
@@ -139,8 +140,14 @@ _TEMPLATE = """<!DOCTYPE html>
       (w.rate_spike_detected ? ' <span class="warn">spike</span>' : '') +
       ' · ' + esc(w.rate_source || '') + ' · conf ' + fmt(w.rate_confidence, 2) + '</span>'
       : '<span class="unk">n/a</span>';
+    // billing_mode: token_metered (API-key, no reset) vs rolling_window
+    // (subscription, clock-reset). None => source undeclared: honest unknown.
+    var billing = w.billing_mode
+      ? '<span class="provenance" title="billing model">' + esc(w.billing_mode) + '</span>'
+      : '<span class="unk" title="billing model undeclared">unknown</span>';
     wHtml += '<tr><td><b>' + esc(w.window_id) + '</b><br><span class="provenance">' +
       esc(w.provenance) + ' · conf ' + fmt(w.confidence, 2) + '</span></td>' +
+      '<td>' + billing + '</td>' +
       '<td>' + bar + '</td><td>' + (reset === null ? '<span class="unk">UNKNOWN</span>' : reset) +
       '</td><td>' + (tte === null ? '<span class="unk">UNKNOWN</span>' :
         (tte <= 0 ? '<span class="warn">exhausted</span>' :

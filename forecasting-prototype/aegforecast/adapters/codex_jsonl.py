@@ -24,7 +24,7 @@ import os
 from datetime import datetime, timezone
 from typing import Optional
 
-from ..types import Availability, Observation, QuotaWindow
+from ..types import Availability, BillingMode, Observation, QuotaWindow
 from .base import AdapterCapabilities, AdapterResult, TelemetryAdapter
 
 
@@ -148,11 +148,13 @@ class CodexJsonlAdapter(TelemetryAdapter):
                 kind=_window_kind(window_minutes),
                 limit=100.0, used=float(used_percent),
                 reset_at=float(resets_at) if resets_at is not None else None,
-                pool=f"codex:{limit_id}"))
+                pool=f"codex:{limit_id}",
+                billing_mode=BillingMode.ROLLING_WINDOW))
         elif resets_at is not None:
             # type + reset known, usage unknown: honest UNKNOWN capacity
             result.windows.append(QuotaWindow(
                 window_id=f"codex-{limit_id}", provider="codex",
                 kind=_window_kind(window_minutes),
                 limit=None, used=None,
-                reset_at=float(resets_at), pool=f"codex:{limit_id}"))
+                reset_at=float(resets_at), pool=f"codex:{limit_id}",
+                billing_mode=BillingMode.ROLLING_WINDOW))

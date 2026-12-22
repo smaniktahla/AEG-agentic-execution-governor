@@ -172,12 +172,15 @@ class TelemetryStore:
         rows = [(w.provider, w.window_id, w.kind, w.limit, w.used, w.reset_at,
                  w.pool,
                  getattr(w, "observed_at", None) or ingested_at,
-                 ingested_at) for w in windows]
+                 ingested_at,
+                 w.billing_mode.value if w.billing_mode is not None else None)
+                for w in windows]
         before = self._count("quota_windows")
         self.db.executemany(
             'insert or ignore into quota_windows(provider, window_id, kind,'
-            ' "limit", used, reset_at, pool, observed_at, ingested_at)'
-            " values(?,?,?,?,?,?,?,?,?)", rows)
+            ' "limit", used, reset_at, pool, observed_at, ingested_at,'
+            ' billing_mode)'
+            " values(?,?,?,?,?,?,?,?,?,?)", rows)
         return self._count("quota_windows") - before
 
     def commit(self) -> None:
@@ -215,6 +218,14 @@ class TelemetryStore:
             self.db.execute(
                 "alter table forecast_outcomes add column evidence text"
                 " not null default 'insufficient'")
+        wcols = {c[1] for c in
+                 self.db.execute("pragma table_info(quota_windows)").fetchall()}
+        # billing_mode: explicit billing model per window (owner schema req,
+        # 2026-12-21): token_metered (API-key) vs rolling_window (subscription).
+        # Legacy rows stay NULL = honest unknown; new windows carry it.
+        if "billing_mode" not in wcols:
+            self.db.execute(
+                "alter table quota_windows add column billing_mode text")
 
     # --- queries -----------------------------------------------------------
 
@@ -224,7 +235,8 @@ class TelemetryStore:
     def latest_windows(self, provider: Optional[str] = None,
                        limit: int = 500) -> list[dict]:
         sql = ('select provider, window_id, kind, "limit", used, reset_at, pool,'
-               ' max(observed_at) as latest from quota_windows')
+               ' max(observed_at) as latest, max(billing_mode) as billing_mode'
+               ' from quota_windows')
         params: list = []
         where = ""
         if provider:
@@ -234,7 +246,7 @@ class TelemetryStore:
         params.append(limit)
         rows = self.db.execute(sql, params).fetchall()
         keys = ["provider", "window_id", "kind", "limit", "used", "reset_at",
-                "pool", "latest"]
+                "pool", "latest", "billing_mode"]
         return [dict(zip(keys, r)) for r in rows]
 
     def observations_in_window(self, source: Optional[str], field: str,

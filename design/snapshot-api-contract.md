@@ -77,9 +77,24 @@ Top level:
 
 ### `windows[]` entry
 
-Identity + state: `window_id`, `provider`, `kind`, `mode`, `limit`, `used`,
-`utilization` (null when limit unknown), `remaining`, `reset_at`,
-`reset_countdown_s`, `observed_at`, `freshness_s`, `confidence`, `provenance`.
+Identity + state: `window_id`, `provider`, `kind`, `billing_mode`, `mode`,
+`limit`, `used`, `utilization` (null when limit unknown), `remaining`,
+`reset_at`, `reset_countdown_s`, `observed_at`, `freshness_s`, `confidence`,
+`provenance`.
+
+`billing_mode` (additive, v3) is the explicit billing-model discriminator:
+
+| Value | Billing model | How to read usage |
+|---|---|---|
+| `"token_metered"` | API-key accounts — continuous per-token metering, **no** quota reset window | usage accrues without a window; there is no clock reset to count down |
+| `"rolling_window"` | subscription / Pro-plan accounts — a fixed 5h/7d window that **resets on a clock** | provider tracks used% against the window; absent a statusline-equivalent call, used% is only inferable, never ground truth |
+| `null` | source did not declare a billing model | render UNKNOWN — never guess, never default, never infer from utilization |
+
+Codex `rate_limits` and Claude `quotaLimits`/`rate_limit_info` windows are
+`rolling_window`; an API-key-metered source would be `token_metered`. Do not
+infer billing from utilization: the two models have different reset
+semantics, and a rolling window's used% means something different from a
+token-metered account's accumulation.
 
 Forecast: `time_to_exhaustion_s`, `resets_before_exhaustion` (null when rate
 ≤ 0 or capacity unknown — never fabricated).
@@ -147,6 +162,7 @@ re-aggregate raw outcome rows, which double-count re-comparisons).
 | v1 | Phase D initial | windows, rates, reserves, attribution, freshness |
 | v2 | P9c corrective | semantics block; layered forecast outcomes; health; context telemetry |
 | v3 | 2026-12-21 (this work) | current/historical rate split with spike flags; window rate_basis; attribution cache/reasoning/api_calls; confidence/provenance on rates, attribution, context; store-side schema_version synced |
+| v3 | 2026-12-22 (billing_mode) | additive `windows[].billing_mode` (`token_metered` / `rolling_window` / null=undeclared) per owner schema requirement; schema_version unchanged at 3 (purely additive) |
 
 ## Consumer checklist (ship gate)
 
