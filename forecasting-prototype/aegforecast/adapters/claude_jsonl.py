@@ -21,7 +21,7 @@ import json
 import os
 from typing import Optional
 
-from ..types import Availability, Observation, QuotaWindow
+from ..types import Availability, BillingMode, Observation, QuotaWindow
 from .base import AdapterCapabilities, AdapterResult, TelemetryAdapter
 from .codex_jsonl import iso_to_epoch
 
@@ -137,4 +137,5 @@ class ClaudeJsonlAdapter(TelemetryAdapter):
             provider="claude", kind=kind,
             limit=None, used=None,
             reset_at=float(resets_at), pool=f"claude:{kind}",
-            observed_at=rec_ts if rec_ts is not None else result.collected_at))
+            observed_at=rec_ts if rec_ts is not None else result.collected_at,
+            billing_mode=BillingMode.ROLLING_WINDOW))
