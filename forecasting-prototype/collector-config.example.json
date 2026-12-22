@@ -8,6 +8,7 @@
   "codex_sessions_root": "~/hermes-ralf-webapp/work/aeg/fixtures/demo-codex-sessions",
   "claude_projects_root": "~/hermes-ralf-webapp/work/aeg/fixtures/demo-claude-projects",
   "antigravity_brain_root": "~/.gemini/antigravity-cli/brain",
+  "handoffs_root": "~/hermes-ralf-webapp/work/aeg/AEG-agentic-execution-governor/.aeg/handoffs",
   "simulated_sources": [],
   "continuity_ops": [
     {"kind": "checkpoint", "estimated_cost": 500, "note": "state write"},

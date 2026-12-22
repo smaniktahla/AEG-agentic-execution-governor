@@ -19,10 +19,11 @@ from .base import AdapterCapabilities, AdapterResult, TelemetryAdapter
 from .antigravity_transcript import AntigravityTranscriptAdapter
 from .claude_jsonl import ClaudeJsonlAdapter
 from .codex_jsonl import CodexJsonlAdapter
+from .handoff_file import HandoffFileAdapter
 from .hermes_state import HermesStateAdapter
 
 __all__ = [
     "AdapterCapabilities", "AdapterResult", "TelemetryAdapter",
     "AntigravityTranscriptAdapter", "ClaudeJsonlAdapter", "CodexJsonlAdapter",
-    "HermesStateAdapter",
+    "HandoffFileAdapter", "HermesStateAdapter",
 ]

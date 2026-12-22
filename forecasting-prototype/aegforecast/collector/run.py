@@ -23,7 +23,7 @@ import sys
 import time
 
 from ..adapters import (AntigravityTranscriptAdapter, ClaudeJsonlAdapter,
-                        CodexJsonlAdapter, HermesStateAdapter)
+                        CodexJsonlAdapter, HandoffFileAdapter, HermesStateAdapter)
 from ..adapters.base import AdapterResult
 from ..types import ContinuityOp
 from . import build_snapshot
@@ -88,6 +88,20 @@ def run_once(config: dict, now: float) -> dict:
             errors.extend(inc.errors)
             for p, c in counts.items():
                 ingested[f"{kind}:{os.path.relpath(p, root)}"] = c
+
+        # --- Handoff files (E4: hidden-dir-safe discovery, additive) ---------
+        # Whole JSON documents (not JSONL tails), so a full collect rather than
+        # scan_jsonl_root. Optional: only runs when handoffs_root is configured,
+        # leaving existing configs untouched. Additive: handoff.* field names
+        # never collide with the token-field attribution/rate logic.
+        handoffs_root = config.get("handoffs_root")
+        if handoffs_root:
+            h_adapter = HandoffFileAdapter(os.path.expanduser(handoffs_root))
+            h_result = h_adapter.collect(now)
+            store.insert_observations(h_result.observations, now)
+            errors.extend(h_result.errors)
+            if h_result.observations:
+                ingested["handoff-file"] = len(h_result.observations)
 
         # --- Hermes agent.log context/compaction telemetry (local only) -----
         agent_log = config.get("agent_log")
