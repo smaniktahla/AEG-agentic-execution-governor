@@ -239,8 +239,17 @@ class TelemetryStore:
 
     def observations_in_window(self, source: Optional[str], field: str,
                                start: float, end: float,
-                               limit: int = 100_000) -> list[tuple[float, float]]:
-        sql = "select observed_at, value from observations where field = ?"
+                               limit: int = 100_000,
+                               with_confidence: bool = False) -> list:
+        """Observations as (observed_at, value[, confidence]) tuples, ascending.
+
+        ``with_confidence`` is additive: default callers keep the historical
+        (t, v) shape; rate tagging opts into the triple.
+        """
+        sql = "select observed_at, value"
+        if with_confidence:
+            sql += ", confidence"
+        sql += " from observations where field = ?"
         params: list = [field]
         if source:
             sql += " and source = ?"

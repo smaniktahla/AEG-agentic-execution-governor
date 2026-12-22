@@ -10,6 +10,14 @@ The generated page is fully self-contained (no network, no CDN, no
 external assets) and embeds the snapshot data. It clearly distinguishes
 live / historical / simulated / unknown values; unknown is never rendered
 as zero.
+
+Schema v3 (2026-12-21): the rates card shows the robust CURRENT rate
+(median of per-interval deltas, spike-rebaselined) alongside the 24h
+HISTORICAL average, with spike flags and confidence; the attribution card
+surfaces cache_read/cache_write/tokens_total; quota windows carry the
+rate_basis/rate_source/spike/confidence used for exhaustion projections.
+The generator reads only keys preserved across v2->v3, so older snapshots
+still render.
 """
 
 from __future__ import annotations
@@ -116,7 +124,7 @@ _TEMPLATE = """<!DOCTYPE html>
 
   // --- quota windows ---
   var wHtml = snap.windows.length ? '<table><tr><th>Window</th><th>Utilization</th>' +
-    '<th>Reset</th><th>Exhaustion</th><th></th></tr>' : '<div class="empty">No quota windows collected.</div>';
+    '<th>Reset</th><th>Exhaustion</th><th>Rate basis</th><th></th></tr>' : '<div class="empty">No quota windows collected.</div>';
   snap.windows.forEach(function (w) {
     var util = w.utilization;
     var bar = util === null
@@ -127,12 +135,17 @@ _TEMPLATE = """<!DOCTYPE html>
       (w.reset_countdown_s <= 0 ? 'passed ' + ago(w.reset_at) : 'in ' +
         Math.max(1, Math.round(w.reset_countdown_s / 60)) + 'm');
     var tte = w.time_to_exhaustion_s;
+    var basis = w.rate_basis ? '<span class="provenance">' + esc(w.rate_basis) +
+      (w.rate_spike_detected ? ' <span class="warn">spike</span>' : '') +
+      ' · ' + esc(w.rate_source || '') + ' · conf ' + fmt(w.rate_confidence, 2) + '</span>'
+      : '<span class="unk">n/a</span>';
     wHtml += '<tr><td><b>' + esc(w.window_id) + '</b><br><span class="provenance">' +
       esc(w.provenance) + ' · conf ' + fmt(w.confidence, 2) + '</span></td>' +
       '<td>' + bar + '</td><td>' + (reset === null ? '<span class="unk">UNKNOWN</span>' : reset) +
       '</td><td>' + (tte === null ? '<span class="unk">UNKNOWN</span>' :
         (tte <= 0 ? '<span class="warn">exhausted</span>' :
          fmt(tte / 3600, 1) + 'h') + '</td>' +
+      '<td>' + basis + '</td>' +
       '<td>' + modeSpan(w.mode) + '</td></tr>';
   });
   document.getElementById('windows').innerHTML = wHtml + '</table>';
@@ -152,32 +165,39 @@ _TEMPLATE = """<!DOCTYPE html>
   }
   document.getElementById('reserves').innerHTML = rHtml;
 
-  // --- rates ---
+  // --- rates (v3: current robust + historical) ---
   var rateKeys = Object.keys(snap.rates);
-  var rRateHtml = rateKeys.length ? '<table><tr><th>Source</th><th>Rate (tok/s)</th>' +
-    '<th>Samples</th><th>Last seen</th><th></th></tr>' :
+  var rRateHtml = rateKeys.length ? '<table><tr><th>Source</th>' +
+    '<th>Current (tok/s)</th><th>Historical (tok/s)</th><th>Spike</th>' +
+    '<th>Conf</th><th>Last seen</th><th></th></tr>' :
     '<div class="empty">No rate sources collected.</div>';
   rateKeys.forEach(function (k) {
     var r = snap.rates[k];
+    var cur = r.current || {};
+    var hist = r.historical || {};
+    var spike = cur.spike_detected
+      ? '<span class="warn">YES</span>' : '<span class="unk">no</span>';
     rRateHtml += '<tr><td>' + esc(k) + '</td><td>' +
-      (r.units_per_second === null ? '<span class="unk">UNKNOWN</span>' :
-       fmt(r.units_per_second, 2)) + '</td><td>' + fmt(r.sample_count, 0) + '</td><td>' +
-      ago(r.last_observed_at) + '</td><td>' + modeSpan(r.mode) + '</td></tr>';
+      fmt(cur.units_per_second, 2) + '</td><td>' +
+      fmt(hist.units_per_second, 2) + '</td><td>' + spike + '</td><td>' +
+      fmt(r.confidence, 2) + '</td><td>' + ago(r.last_observed_at) + '</td><td>' +
+      modeSpan(r.mode) + '</td></tr>';
   });
   document.getElementById('rates').innerHTML = rRateHtml + '</table>';
 
-  // --- attribution ---
-  var aHtml = '<table><tr><th>Agent</th><th>Model</th><th>Tokens in/out (24h)</th>' +
-    '<th>Obs</th><th>Last seen</th><th></th></tr>';
+  // --- attribution (v3: cache/reasoning/total fields) ---
+  var aHtml = '<table><tr><th>Agent</th><th>Model</th><th>In</th><th>Out</th>' +
+    '<th>Cache R</th><th>Cache W</th><th>Total</th><th>Obs</th><th>Last seen</th><th></th></tr>';
   var hasAttr = false;
   Object.keys(snap.attribution).forEach(function (agent) {
     Object.keys(snap.attribution[agent]).forEach(function (model) {
       hasAttr = true;
       var s = snap.attribution[agent][model];
       aHtml += '<tr><td>' + esc(agent) + '</td><td>' + esc(model) + '</td><td>' +
-        fmt(s.tokens_in, 0) + ' / ' + fmt(s.tokens_out, 0) + '</td><td>' +
-        fmt(s.observations, 0) + '</td><td>' + ago(s.last_observed_at) + '</td><td>' +
-        modeSpan(s.mode) + '</td></tr>';
+        fmt(s.tokens_in, 0) + '</td><td>' + fmt(s.tokens_out, 0) + '</td><td>' +
+        fmt(s.cache_read, 0) + '</td><td>' + fmt(s.cache_write, 0) + '</td><td>' +
+        fmt(s.tokens_total, 0) + '</td><td>' + fmt(s.observations, 0) + '</td><td>' +
+        ago(s.last_observed_at) + '</td><td>' + modeSpan(s.mode) + '</td></tr>';
     });
   });
   document.getElementById('attribution').innerHTML = hasAttr ? aHtml + '</table>' :

@@ -44,8 +44,9 @@ def run_once(config: dict, now: float) -> dict:
     observe_cadence = float(config.get("observe_cadence_s", 900))
     try:
         # --- canonical semantics (consumers must read, not hard-code) -------
-        from .snapshot import LIVE_WINDOW_S
-        store.record_semantics(LIVE_WINDOW_S, observe_cadence)
+        from .snapshot import LIVE_WINDOW_S, SNAPSHOT_SCHEMA_VERSION
+        store.record_semantics(LIVE_WINDOW_S, observe_cadence,
+                               schema_version=SNAPSHOT_SCHEMA_VERSION)
         # --- Hermes state.db (incremental via rowid cursors) ---------------
         hermes_cfg = config.get("hermes_state_db")
         if hermes_cfg:
@@ -111,14 +112,21 @@ def run_once(config: dict, now: float) -> dict:
 
         # advise()/forecasts key rates by provider; collapse source-keyed
         # rates to a per-provider median so bursts don't dominate.
+        # FORECASTS USE THE CURRENT RATE (robust, spike-rebaselined):
+        # exhaustion projections must reflect the present consumption regime,
+        # not a 24h average that a recent burst has already invalidated.
+        # The v2-compat `units_per_second` (24h average) stays available for
+        # historical comparison but is not what predictions are based on.
         from ..engine import advise
         from ..types import QuotaWindow
         prov_rates: dict[str, list[float]] = {}
         for source, r in snapshot["rates"].items():
-            if r["units_per_second"] is None:
+            cur = r.get("current", {}).get("units_per_second")
+            rate = cur if cur is not None else r["units_per_second"]
+            if rate is None:
                 continue
             prov = source.split(":", 1)[0].split("-jsonl", 1)[0]
-            prov_rates.setdefault(prov, []).append(r["units_per_second"])
+            prov_rates.setdefault(prov, []).append(rate)
         rates = {p: sorted(v)[len(v) // 2] for p, v in prov_rates.items()}
 
         # --- forecast persistence (for forecast-vs-actual comparison) --------
