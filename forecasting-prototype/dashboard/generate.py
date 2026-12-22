@@ -151,7 +151,7 @@ _TEMPLATE = """<!DOCTYPE html>
       '<td>' + bar + '</td><td>' + (reset === null ? '<span class="unk">UNKNOWN</span>' : reset) +
       '</td><td>' + (tte === null ? '<span class="unk">UNKNOWN</span>' :
         (tte <= 0 ? '<span class="warn">exhausted</span>' :
-         fmt(tte / 3600, 1) + 'h') + '</td>' +
+         fmt(tte / 3600, 1) + 'h')) + '</td>' +
       '<td>' + basis + '</td>' +
       '<td>' + modeSpan(w.mode) + '</td></tr>';
   });
