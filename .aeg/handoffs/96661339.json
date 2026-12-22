@@ -1,0 +1,151 @@
+{
+  "schema_version": "1.0",
+  "handoff_id": "96661339",
+  "created_at": "2026-12-22T15:54:35Z",
+  "created_by": "ralf:qwen4-35b-a3b",
+  "supersedes": null,
+  "status": "active",
+  "task": {
+    "atq_id": null,
+    "title": "§7 item 3 — durable cross-agent handoff schema",
+    "objective": "Design, implement and validate a durable, agent-agnostic handoff artifact so any qualified agent can resume/continue/reassign an in-flight AEG task without the original conversation history.",
+    "repo": "smaniktahla/AEG-agentic-execution-governor",
+    "kind": "ralf_engineering"
+  },
+  "repository_state": {
+    "branch": "ralf/aeg-handoff-schema",
+    "commit": "837d60f",
+    "base_commit": "fcd509d",
+    "worktree": "dirty",
+    "uncommitted_paths": [
+      "CHECKPOINT.md.bak-20261221-casestudy",
+      ".aeg/handoffs/96661339.json"
+    ],
+    "pr": null
+  },
+  "progress": {
+    "done": [
+      "Investigation of existing cross-agent continuity implementations (research/handoff-schema-investigation.md)",
+      "Design proposal schema v1.0 (design/handoff-schema.md)",
+      "Implementation epic E1-E6 + acceptance tests B1-B8 (design/handoff-schema-epic.md)",
+      "Reference deterministic validator (handoff_schema/validate.py)"
+    ],
+    "in_progress": [
+      "Validate this real handoff artifact against the validator (acceptance T21)"
+    ],
+    "pending": [
+      "Queue durable AEG continuation in ATQ",
+      "Resolve open design questions (design/handoff-schema.md §8) with owner",
+      "Implement epics E1-E6 (validator hardening, renderer, producer adapters, AEG ingestion, ATQ linkage, real cross-agent proof)"
+    ]
+  },
+  "epistemics": {
+    "verified": [
+      {
+        "claim": "ATQ owns task identity/lifecycle; handoffs must reference tasks by id, not duplicate them",
+        "evidence": "research/handoff-schema-investigation.md §1.1 (read from ~/atq/atq_dispatcher.py + live ralf_atq list)",
+        "verified_at": "2026-12-22T15:54:35Z"
+      },
+      {
+        "claim": "PR #69 checkpoint.json is the established durable-state shape in this infrastructure",
+        "evidence": "research/handoff-schema-investigation.md §1.2 (real file inspected at ~/.hermes/profiles/ralf/local-runs/92e6ccc3/checkpoint.json)",
+        "verified_at": "2026-12-22T15:54:35Z"
+      },
+      {
+        "claim": "Hermes sessions table already defines handoff_state/handoff_platform/handoff_error columns (all NULL, currently unused)",
+        "evidence": "research/handoff-schema-investigation.md §1.3 (state.db schema dump)",
+        "verified_at": "2026-12-22T15:54:35Z"
+      },
+      {
+        "claim": "design-specs ships agent-handoff-protocol.md, authorization-continuity.md and authorship.md standards",
+        "evidence": "research/handoff-schema-investigation.md §1.4 (files read directly)",
+        "verified_at": "2026-12-22T15:54:35Z"
+      }
+    ],
+    "claimed": [
+      {
+        "claim": "A fresh agent can resume from handoff + repo alone, without conversation history",
+        "by": "ralf:qwen4-35b-a3b",
+        "confidence": "high",
+        "verified_at": null
+      },
+      {
+        "claim": "The hcom interface can be limited to the handoff_id/marker pair without coupling item 3 to the transport",
+        "by": "ralf:qwen4-35b-a3b",
+        "confidence": "medium",
+        "verified_at": null
+      }
+    ],
+    "decisions": [
+      {
+        "decision": "Reference ATQ tasks by id rather than duplicating task lifecycle",
+        "by": "ralf:qwen4-35b-a3b",
+        "rationale": "ATQ is the source of truth for tasks (design §2 P1); avoids two competing task stores",
+        "at": "2026-12-22T15:54:35Z"
+      },
+      {
+        "decision": "Pin authority.expands_authority to false; handoffs never expand authority",
+        "by": "operator-directive",
+        "rationale": "standards/authorization-continuity.md: handoffs convey existing authority and provenance, not independent authority to expand it",
+        "at": "2026-12-22T15:54:35Z"
+      },
+      {
+        "decision": "Leave autonomous reassignment gated on owner approval",
+        "by": "owner",
+        "rationale": "Salil brief 2026-12-22; reassignment expressed only via superseding handoff with gate:owner until resolved",
+        "at": "2026-12-22T15:54:35Z"
+      }
+    ],
+    "assumptions": [
+      {
+        "assumption": "Antigravity history.jsonl handoff records are a usable structural precedent",
+        "status": "needs_validation",
+        "validation_path": "only one such record exists today; inspect more before relying on it"
+      },
+      {
+        "assumption": "The local_runs/checkpoint.json pattern integrates cleanly as a fourth AEG telemetry source",
+        "status": "needs_validation",
+        "validation_path": "prototype the handoff_file adapter (epic E4)"
+      }
+    ]
+  },
+  "open_questions": [
+    "Storage location: repo-local .aeg/handoffs/<id>.json (proposed) vs a dedicated ATQ-indexed location?",
+    "Canonical format: JSON (proposed) vs YAML?",
+    "Should claimed→verified promotions append a promotion_log, or are verified_at + evidence sufficient?"
+  ],
+  "blockers": [
+    {
+      "reason": "Open design questions (design/handoff-schema.md §8) need owner direction before epics E3-E5 are implemented",
+      "gate": "owner",
+      "resolved": false
+    }
+  ],
+  "acceptance_criteria": [
+    "All acceptance tests B1-B7 green (schema, epistemics, state, resume, transport-independence, ATQ/AEG coupling, authority gating)",
+    "B8 real cross-agent handoff proof executed against a non-synthetic handoff",
+    "Durable AEG continuation queued in ATQ",
+    "Autonomous reassignment remains gated on owner approval"
+  ],
+  "resume": {
+    "entry_point": "design/handoff-schema.md (schema) + research/handoff-schema-investigation.md (evidence) + design/handoff-schema-epic.md (epics/tests)",
+    "first_actions": [
+      "python3 -m handoff_schema.validate .aeg/handoffs/96661339.json",
+      "Resolve the three open design questions in design/handoff-schema.md §8 with the owner",
+      "Pick up epic E1 (validator hardening) or E3 (producer adapters) per design/handoff-schema-epic.md ordering"
+    ]
+  },
+  "authority": {
+    "scope": "Continue §7 item 3: finalize handoff schema design, implement epics E1-E6, validate against a real cross-agent handoff, queue durable AEG continuation in ATQ. Read-only on source systems; no commercial inference; GitHub work limited to smaniktahla's authorized repos.",
+    "carried_from": "Salil brief 2026-12-22 (§7 item 3 assignment)",
+    "expands_authority": false,
+    "stop_directives": [
+      "Do not push the compaction-hardening commits to NousResearch upstream",
+      "Zero commercial inference budget without explicit authorization"
+    ]
+  },
+  "provenance": {
+    "author_label": "Author: Ralf (Hermes/Qwen4-35B-A3B)",
+    "marker": "ENGINEERING_TEST_REQUEST request=96661339 from=ralf next=claude"
+  }
+}
