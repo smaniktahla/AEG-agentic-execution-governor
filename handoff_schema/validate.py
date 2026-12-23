@@ -5,7 +5,12 @@ clock-dependent branching (timestamps are compared for ordering only, never to
 decide "is this valid now"). Structural checks only — it never judges whether a
 claim is *true*; that stays with the owner ("authorship is never authorization").
 
-Implements the 10 structural rules in design/handoff-schema.md §5.
+Implements the 10 structural rules in design/handoff-schema.md §5, plus rule 11
+(`reassignment-gate`, epic E5 / acceptance T20): a handoff whose protocol marker
+names a ``next`` agent different from ``from`` is a reassignment and must carry
+an unresolved ``gate: "owner"`` blocker until the owner approves it. The marker
+remains a signal, never authorization (rule 8 pins ``expands_authority`` false;
+rule 11 adds the owner gate on top).
 """
 from __future__ import annotations
 
@@ -21,6 +26,7 @@ try:  # package context (imported, or `python3 -m handoff_schema.validate`)
         SUPPORTED_VERSIONS,
         WORKTREE_VALUES,
     )
+    from .reassign import parse_marker
 except ImportError:  # direct-script context (`python3 handoff_schema/validate.py`)
     import os as _os
     import sys as _sys
@@ -33,6 +39,7 @@ except ImportError:  # direct-script context (`python3 handoff_schema/validate.p
         SUPPORTED_VERSIONS,
         WORKTREE_VALUES,
     )
+    from handoff_schema.reassign import parse_marker
 
 _HANDOFF_ID_RE = re.compile(r"^[0-9a-f]{8}$")
 # <agent>:<model> — reuses the Observation.source convention.
@@ -131,6 +138,25 @@ def validate(doc: Any) -> bool:
     _require(auth.get("expands_authority") is False, "authority-pin",
              "$.authority.expands_authority",
              "handoffs convey existing authority only; must be false")
+
+    # Rule 11 — reassignment gating (epic E5 / T20). When the protocol marker
+    # names a `next` agent different from `from`, the handoff is a reassignment
+    # and must carry a `gate: "owner"` blocker. Producers issue it with
+    # `resolved: False`; the owner's approval flips it to `True`. Structural
+    # rule: the gate must *exist* — whether it is resolved is the consumer's
+    # authorization check (the validator never judges who resolved what).
+    # The marker is a signal only; this rule never treats it as authorization.
+    prov = doc.get("provenance")
+    parsed = parse_marker(prov.get("marker", "")) if isinstance(prov, dict) else None
+    if parsed is not None and parsed["next"] != parsed["from"]:
+        has_owner_gate = any(
+            isinstance(b, dict) and b.get("gate") == "owner"
+            for b in doc["blockers"]
+        )
+        _require(has_owner_gate, "reassignment-gate", "$.blockers",
+                 "reassignment (marker next != from) requires a gate='owner' "
+                 "blocker; the handoff is not consumable as authorization "
+                 "until the owner resolves it")
 
     return True
 

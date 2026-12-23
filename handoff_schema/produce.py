@@ -4,10 +4,14 @@ Usage:
     python3 -m handoff_schema.produce --repo <path> --out <file>
                                       [--atq-id <id>] [--agent <agent>] [--model <model>]
                                       [--title <title>] [--objective <objective>]
+                                      [--enrich]
 
-The produced document is validated before it is written, so a successful run is
-always a handoff that ``handoff_schema.validate`` accepts. ``created_by`` is
-always ``<agent>:<model>``.
+``--enrich`` resolves ``--atq-id`` against the ATQ API (read-only GET) and fills
+only empty ``title``/``repo``/``kind`` fields (epic E5). Enrichment is
+best-effort: an unreachable ATQ never fails the run — the document keeps its own
+values. The produced document is validated before it is written, so a successful
+run is always a handoff that ``handoff_schema.validate`` accepts. ``created_by``
+is always ``<agent>:<model>``.
 """
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ import json
 import sys
 from typing import List
 
+from .atq_link import resolve_and_enrich
 from .producers.generic import produce_generic
 from .validate import HandoffError, validate
 
@@ -29,6 +34,8 @@ def main(argv: List[str]) -> int:
     ap.add_argument("--model", default="local", help="model name for created_by (default: local)")
     ap.add_argument("--title", default="", help="task title")
     ap.add_argument("--objective", default="", help="task objective")
+    ap.add_argument("--enrich", action="store_true",
+                    help="resolve --atq-id via the ATQ API (read-only) to fill empty fields")
     args = ap.parse_args(argv)
 
     handoff = produce_generic(
@@ -40,6 +47,9 @@ def main(argv: List[str]) -> int:
         objective=args.objective,
     )
     doc = handoff.to_dict()
+
+    if args.enrich and args.atq_id:
+        doc = resolve_and_enrich(doc)
 
     try:
         validate(doc)
