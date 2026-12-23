@@ -101,33 +101,38 @@ These are the acceptance criteria for §7 item 3 as a whole. Each is mechanicall
 checkable; "verified" means a test ran and passed against real data, not a description.
 
 ### B1 — Schema & determinism
-- [ ] **T1 valid-minimal:** a document with all required keys and valid types validates.
-- [ ] **T2 version-gate:** `schema_version: "0.9"` or `"2.0"` ⇒ `HandoffError`
+- [x] **T1 valid-minimal:** a document with all required keys and valid types validates.
+- [x] **T2 version-gate:** `schema_version: "0.9"` or `"2.0"` ⇒ `HandoffError`
       (unsupported version).
-- [ ] **T3 determinism:** validating the same file twice returns identical results;
+- [x] **T3 determinism:** validating the same file twice returns identical results;
       the error message for a given bad input is byte-stable across runs.
-- [ ] **T4 handoff_id format:** `handoff_id` must match `^[0-9a-f]{8}$`; `"zz"` and a
+- [x] **T4 handoff_id format:** `handoff_id` must match `^[0-9a-f]{8}$`; `"zz"` and a
       9-char id both fail.
-- [ ] **T5 created_by format:** matches `^[a-z][a-z0-9_-]*:[a-z0-9._-]+$`; `"Ralf"`
+- [x] **T5 created_by format:** matches `^[a-z][a-z0-9_-]*:[a-z0-9._-]+$`; `"Ralf"`
       (no model) fails.
 
 ### B2 — Epistemic separation (the core requirement)
-- [ ] **T6 verified-requires-evidence:** a `verified[]` entry with empty `evidence` or
+- [x] **T6 verified-requires-evidence:** a `verified[]` entry with empty `evidence` or
       null `verified_at` ⇒ `HandoffError`.
-- [ ] **T7 claimed-must-be-unverified:** a `claimed[]` entry with non-null `verified_at`
+- [x] **T7 claimed-must-be-unverified:** a `claimed[]` entry with non-null `verified_at`
       ⇒ `HandoffError` (it belongs in `verified`).
-- [ ] **T8 four-way separation preserved:** a document that puts a claim in `assumptions`
+- [x] **T8 four-way separation preserved:** a document that puts a claim in `assumptions`
       and also in `verified` without evidence ⇒ `HandoffError` (no tier-skipping).
 - [ ] **T9 promotion lifecycle:** `claimed → verified` is the only legal forward
       transition; `decision` is immutable (a reversal is a new decision, not an edit).
-- [ ] **T10 no zero-fill:** an empty `verified[]`/`claimed[]`/`assumptions[]` is legal
+      *(Partial: the `claimed`-with-`verified_at` rejection is tested under T7;
+      cross-document decision immutability is a process rule the structural
+      validator cannot enforce — needs an E6-era check.)*
+- [x] **T10 no zero-fill:** an empty `verified[]`/`claimed[]`/`assumptions[]` is legal
       (honest absence), but a fabricated-looking `verified` entry without evidence is
       rejected — mirrors "unknown never zero-filled."
 
 ### B3 — State preservation
-- [ ] **T11 repo-state completeness:** `repository_state` carries branch + commit +
+- [x] **T11 repo-state completeness:** `repository_state` carries branch + commit +
       base_commit; `worktree:"dirty"` with empty `uncommitted_paths` ⇒ `HandoffError`.
-- [ ] **T12 outstanding/blockers/AC:** `progress`, `blockers`, `acceptance_criteria`
+      *(dirty⇒paths enforced by validator rule 5 and tested; completeness asserted
+      against the real artifact + producer emission in `test_acceptance.py`.)*
+- [x] **T12 outstanding/blockers/AC:** `progress`, `blockers`, `acceptance_criteria`
       present and typed; `blockers[].gate ∈ {owner, agent, external}`.
 
 ### B4 — Resume without history
@@ -138,30 +143,40 @@ checkable; "verified" means a test ran and passed against real data, not a descr
       still validates and its `progress.in_progress` is non-empty.
 
 ### B5 — Transport independence (hcom coordination)
-- [ ] **T15 no transport dependency:** validation and resume succeed with hcom absent /
+- [x] **T15 no transport dependency:** validation and resume succeed with hcom absent /
       unreachable. The only hcom-facing surface is the `handoff_id` + `provenance.marker`
-      string, which is optional metadata.
-- [ ] **T16 marker conformance:** `provenance.marker` matches the
+      string, which is optional metadata. *(AST check: zero hcom imports in the
+      package; empty/absent marker validates — `test_acceptance.py`.)*
+- [x] **T16 marker conformance:** `provenance.marker` matches the
       `agent-handoff-protocol.md` grammar; validator does NOT treat the marker as
       authorization (no field in the schema grants authority via the marker).
+      *(Grammar round-trip + malformed⇒None in `test_reassign.py`; rule 8 pins
+      `expands_authority` false regardless of marker — `test_marker_never_grants_authority`.)*
 
 ### B6 — ATQ / AEG loose coupling
-- [ ] **T17 ATQ read-only:** no schema/producer/validator code path opens
+- [x] **T17 ATQ read-only:** no schema/producer/validator code path opens
       `tasks.db` for write or calls an ATQ mutation. (Static check + grep test.)
-- [ ] **T18 AEG additive:** ingesting handoff files via the E4 adapter leaves the
+      *(AST checks in `test_atq_link.py` + package-wide scan in `test_acceptance.py`.)*
+- [x] **T18 AEG additive:** ingesting handoff files via the E4 adapter leaves the
       snapshot schema version unchanged (additive-only), and the collector still reports
-      `errors: none`.
+      `errors: none`. *(E4 suite: `tests/test_handoff_file.py`, schema-stability +
+      no-token-section-leakage tests, 107/107 green.)*
 
 ### B7 — Authority gating
-- [ ] **T19 expands_authority pinned:** `authority.expands_authority = true` ⇒
+- [x] **T19 expands_authority pinned:** `authority.expands_authority = true` ⇒
       `HandoffError` (hard invariant from `authorization-continuity.md`).
-- [ ] **T20 reassignment gated:** a reassignment handoff naming a new `next` agent
+- [x] **T20 reassignment gated:** a reassignment handoff naming a new `next` agent
       carries a `blockers[].gate = "owner"` with `resolved:false`; it cannot be consumed
-      as authorization until the owner resolves it.
+      as authorization until the owner resolves it. *(Validator rule 11 rejects an
+      ungated reassignment; `reassignment_is_authorized()` is False until the owner
+      flips the gate — `test_reassign.py::TestGateEnforcement`.)*
 
 ### B8 — Real cross-agent proof (the integration gate)
-- [ ] **T21 real handoff validates:** a handoff produced from a real in-flight AEG task
+- [x] **T21 real handoff validates:** a handoff produced from a real in-flight AEG task
       (this session's §7 item 3 work qualifies) validates under T1–T10.
+      *(Real artifact `.aeg/handoffs/96661339.json` validates (`test_validate.py::
+      test_t1_real_handoff_validates`); a fresh handoff produced from the live E5
+      working tree also validates.)*
 - [ ] **T22 fresh-consumer resume:** a second agent/fresh process, given only the
       handoff + repo, correctly states the next action and the current branch/commit —
       matching live `git` state, not a synthetic fixture.

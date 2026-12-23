@@ -29,6 +29,23 @@ from .schema import (  # noqa: F401
     canonical_json,
 )
 from .render import render, render_file  # noqa: F401
+from .atq_link import (  # noqa: F401
+    ENRICHABLE_FIELDS,
+    enrich_handoff,
+    enrichable_fields,
+    fetch_atq_task,
+    normalize_atq_record,
+    resolve_and_enrich,
+)
+from .reassign import (  # noqa: F401
+    agent_of,
+    make_marker,
+    make_reassignment,
+    parse_marker,
+    requires_owner_approval,
+    reassignment_gating_errors,
+    reassignment_is_authorized,
+)
 from .validate import (  # noqa: F401
     SCHEMA_VERSION,
     SUPPORTED_VERSIONS,
@@ -75,4 +92,19 @@ __all__ = [
     # render (human-readable projection)
     "render",
     "render_file",
+    # atq_link (read-only ATQ resolution/enrichment)
+    "ENRICHABLE_FIELDS",
+    "enrich_handoff",
+    "enrichable_fields",
+    "fetch_atq_task",
+    "normalize_atq_record",
+    "resolve_and_enrich",
+    # reassign (gated reassignment)
+    "agent_of",
+    "make_marker",
+    "make_reassignment",
+    "parse_marker",
+    "requires_owner_approval",
+    "reassignment_gating_errors",
+    "reassignment_is_authorized",
 ]
