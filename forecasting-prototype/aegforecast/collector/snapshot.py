@@ -27,6 +27,22 @@ LIVE_WINDOW_S = 3600.0  # observations newer than this are "live"
 CURRENT_RATE_WINDOW_S = 3600.0   # "current" rate looks back 1h
 HISTORICAL_RATE_WINDOW_S = 86400.0  # "historical" rate averages 24h
 
+# Antigravity review finding H8-1: sources from non-token adapters (today,
+# only the handoff-file adapter's `handoff-file:<id>`) never carry a
+# `tokens.input` observation. Including them in the token rate/attribution/
+# freshness pools below — which all query that one field — produced
+# zero-valued, mode="unknown" ghost entries that look like a dead/inactive
+# *agent* rather than "this source doesn't report tokens at all". Excluding
+# them here is the least-invasive fix (per the review): it keeps the
+# attribution/rates/freshness sections honest without adding a new required
+# snapshot section. A future additive "handoffs" view could surface their own
+# freshness properly if that's wanted; this fix only stops the ghost entries.
+_NON_TOKEN_SOURCE_PREFIXES = ("handoff-file:",)
+
+
+def _is_token_source(source: str) -> bool:
+    return not source.startswith(_NON_TOKEN_SOURCE_PREFIXES)
+
 
 def _mode(observed_at: float, now: float, simulated: bool) -> str:
     if simulated:
@@ -196,6 +212,8 @@ def build_snapshot(store: TelemetryStore, now: float,
 
     # --- consumption rates per source --------------------------------------
     for source in sources:
+        if not _is_token_source(source):
+            continue
         snapshot["rates"][source] = _rate_block(
             store, source, now, source in simulated_sources)
 
@@ -223,6 +241,8 @@ def build_snapshot(store: TelemetryStore, now: float,
         "api_calls": "tokens.api_calls",
     }
     for source in sources:
+        if not _is_token_source(source):
+            continue
         agent, _, model = source.partition(":")
         model = model or "unknown"
         bucket = attribution.setdefault(agent, {})
@@ -280,6 +300,8 @@ def build_snapshot(store: TelemetryStore, now: float,
 
     # --- freshness & provenance summary ------------------------------------
     for source in sources:
+        if not _is_token_source(source):
+            continue
         last = store.observations_in_window(source, "tokens.input",
                                              now - 10**9, now, limit=10**9)
         latest = max((t for t, _ in last), default=None)

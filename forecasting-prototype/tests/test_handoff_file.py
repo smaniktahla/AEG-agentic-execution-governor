@@ -25,11 +25,13 @@ from aegforecast.collector.snapshot import build_snapshot
 from aegforecast.collector.store import TelemetryStore
 from aegforecast.types import Availability
 
-# Contract rule #6 (snapshot-api-contract.md): fixtures use time.time()-relative
-# timestamps — fixed epochs drift and silently flip live/historical
-# classifications. NOW is captured at import; created_at derives from the SAME
-# epoch so observed_at (which the adapter takes from created_at) and `now`
-# stay consistent no matter when the suite runs.
+# Contract rule #6 (snapshot-api-contract.md) / H8-5: fixtures must be
+# time.time()-relative, not a fixed epoch — a fixed NOW drifts against a
+# hardcoded created_at and silently flips live/historical classification.
+# NOW is captured at import; created_at derives from the SAME epoch (minus a
+# small offset so it's unambiguously in the past relative to NOW) so
+# observed_at (which the adapter takes from created_at) and `now` stay
+# consistent no matter when the suite runs.
 NOW = time.time()
 
 
@@ -37,16 +39,16 @@ def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-CREATED_AT = _iso(NOW)
+_CREATED_AT = _iso(NOW - 60.0)
+_DELETE = object()  # sentinel: TestShapeCheckAndFreshness._rewrite(key=_DELETE)
 
 
 def write_handoff(root: str, handoff_id: str, *, epistemics: dict | None = None,
-                  created_at: str | None = None,
+                  created_at: str = _CREATED_AT,
                   checkpoint: dict | None = None) -> str:
     """Write a handoff JSON under <root>/.aeg/handoffs/<id>.json (hidden dir)."""
     handoffs_dir = os.path.join(root, ".aeg", "handoffs")
     os.makedirs(handoffs_dir, exist_ok=True)
-    created_at = created_at or CREATED_AT
     doc = {
         "schema_version": "1.0",
         "handoff_id": handoff_id,
@@ -130,8 +132,8 @@ class TestEpistemicMapping(unittest.TestCase):
     def test_tier_values_are_entry_counts(self):
         write_handoff(self.tmp, "dddd4444", epistemics={
             "verified": [
-                {"claim": "v1", "evidence": "e1", "verified_at": CREATED_AT},
-                {"claim": "v2", "evidence": "e2", "verified_at": CREATED_AT},
+                {"claim": "v1", "evidence": "e1", "verified_at": _CREATED_AT},
+                {"claim": "v2", "evidence": "e2", "verified_at": _CREATED_AT},
             ],
             "claimed": [], "decisions": [], "assumptions": [],
         })
@@ -183,9 +185,9 @@ class TestAdditiveSnapshot(unittest.TestCase):
     def test_handoff_observations_not_counted_as_tokens(self):
         store = TelemetryStore(self.store_path)
         try:
-            write_handoff(self.tmp, "gggg7777", epistemics={
+            write_handoff(self.tmp, "aaff7777", epistemics={
                 "verified": [{"claim": "v", "evidence": "e",
-                              "verified_at": CREATED_AT}],
+                              "verified_at": _CREATED_AT}],
                 "claimed": [], "decisions": [], "assumptions": [],
             })
             adapter = HandoffFileAdapter(os.path.join(self.tmp, ".aeg", "handoffs"))
@@ -194,15 +196,16 @@ class TestAdditiveSnapshot(unittest.TestCase):
             store.commit()
 
             snap = build_snapshot(store, NOW)
-            # The handoff source appears additively (source-level), but its
-            # token counts are ZERO — handoff.* fields are NOT token fields, so
-            # ingesting handoffs never inflates token attribution/rates.
-            handoff_agent = "handoff-file"
-            self.assertIn(handoff_agent, snap["attribution"])
-            for stats in snap["attribution"][handoff_agent].values():
-                self.assertEqual(stats["tokens_total"], 0)
-                self.assertEqual(stats["tokens_in"], 0)
-                self.assertEqual(stats["tokens_out"], 0)
+            # H8-1: handoff-file sources carry no tokens.input observations
+            # at all, so they must not appear as ghost (zero-valued,
+            # mode="unknown") entries in the token attribution/rates/
+            # freshness pools — those pools are for sources that DO report
+            # tokens. Absence here, not a zeroed presence, is the fix.
+            self.assertNotIn("handoff-file", snap["attribution"])
+            self.assertFalse(
+                any(s.startswith("handoff-file:") for s in snap["rates"]))
+            self.assertFalse(
+                any(s.startswith("handoff-file:") for s in snap["freshness"]))
         finally:
             store.close()
 
@@ -221,7 +224,7 @@ class TestReadOnlyAndDigests(unittest.TestCase):
         self.assertFalse(caps.supports("observation:tokens.input"))
 
     def test_checkpoint_digest_reused_when_present(self):
-        write_handoff(self.tmp, "hhhh8888", checkpoint={
+        write_handoff(self.tmp, "bbff8888", checkpoint={
             "archive_sha256": "a" * 64, "patch_sha256": "b" * 64,
         })
         adapter = HandoffFileAdapter(os.path.join(self.tmp, ".aeg", "handoffs"))
@@ -230,9 +233,18 @@ class TestReadOnlyAndDigests(unittest.TestCase):
                       if o.field == "handoff.checkpoint_digest"]
         self.assertEqual(len(digest_obs), 2)  # archive + patch
         self.assertEqual(digest_obs[0].availability, Availability.MEASURED)
+        # H8-2: the two digest rows must be distinguishable and must carry
+        # the actual hash — not two identical presence flags with neither
+        # the digest kind nor the hash recorded (and which, under the
+        # store's (source, field, observed_at, value, unit) unique
+        # constraint, could silently collapse to one row).
+        sources = {o.source for o in digest_obs}
+        self.assertEqual(len(sources), 2)
+        self.assertTrue(any("archive_sha256=" + "a" * 64 in s for s in sources))
+        self.assertTrue(any("patch_sha256=" + "b" * 64 in s for s in sources))
 
     def test_no_digest_emits_nothing(self):
-        write_handoff(self.tmp, "iiii9999")  # no checkpoint block
+        write_handoff(self.tmp, "ccff9999")  # no checkpoint block
         adapter = HandoffFileAdapter(os.path.join(self.tmp, ".aeg", "handoffs"))
         result = adapter.collect(now=NOW)
         digest_obs = [o for o in result.observations
@@ -240,7 +252,7 @@ class TestReadOnlyAndDigests(unittest.TestCase):
         self.assertEqual(len(digest_obs), 0)
 
     def test_deterministic(self):
-        write_handoff(self.tmp, "jjjj0000")
+        write_handoff(self.tmp, "ddff0000")
         adapter = HandoffFileAdapter(os.path.join(self.tmp, ".aeg", "handoffs"))
         r1 = adapter.collect(now=NOW)
         r2 = adapter.collect(now=NOW)
@@ -256,6 +268,68 @@ class TestReadOnlyAndDigests(unittest.TestCase):
         self.assertEqual(len(result.observations), 0)
         self.assertFalse(result.errors_or_empty())
         self.assertIn("bad.json", result.errors[0])
+
+
+class TestShapeCheckAndFreshness(unittest.TestCase):
+    """H8-3 (validate before ingest) and H8-4 (no fabricated freshness)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.handoffs_dir = os.path.join(self.tmp, ".aeg", "handoffs")
+        os.makedirs(self.handoffs_dir, exist_ok=True)
+
+    def test_arbitrary_json_is_not_ingested_as_a_handoff(self):
+        # Valid JSON, but not a conformant handoff document (no required
+        # fields at all) — must be skipped with an error, not trusted as
+        # MEASURED/INFERRED telemetry.
+        with open(os.path.join(self.handoffs_dir, "notahandoff.json"), "w") as fh:
+            json.dump({"foo": "bar"}, fh)
+        adapter = HandoffFileAdapter(self.handoffs_dir)
+        result = adapter.collect(now=NOW)
+        self.assertEqual(len(result.observations), 0)
+        self.assertFalse(result.errors_or_empty())
+        self.assertIn("notahandoff.json", result.errors[0])
+
+    def _rewrite(self, path: str, **overrides) -> None:
+        with open(path) as fh:
+            doc = json.load(fh)
+        for key, value in overrides.items():
+            if value is _DELETE:
+                doc.pop(key, None)
+            else:
+                doc[key] = value
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+
+    def test_unsupported_schema_version_is_rejected(self):
+        write_handoff(self.tmp, "eeff1111")
+        path = os.path.join(self.handoffs_dir, "eeff1111.json")
+        self._rewrite(path, schema_version="99.0")
+        adapter = HandoffFileAdapter(self.handoffs_dir)
+        result = adapter.collect(now=NOW)
+        self.assertEqual(len(result.observations), 0)
+        self.assertFalse(result.errors_or_empty())
+
+    def test_missing_created_at_skipped_not_fabricated_as_live(self):
+        write_handoff(self.tmp, "ffaa2222")
+        path = os.path.join(self.handoffs_dir, "ffaa2222.json")
+        self._rewrite(path, created_at=_DELETE)
+        adapter = HandoffFileAdapter(self.handoffs_dir)
+        result = adapter.collect(now=NOW)
+        # Must NOT default to `now` (which would fabricate a "live" handoff
+        # out of a document with no timestamp at all).
+        self.assertEqual(len(result.observations), 0)
+        self.assertFalse(result.errors_or_empty())
+        self.assertIn("ffaa2222.json", result.errors[0])
+
+    def test_unparseable_created_at_skipped_not_fabricated_as_live(self):
+        write_handoff(self.tmp, "aabb3333")
+        path = os.path.join(self.handoffs_dir, "aabb3333.json")
+        self._rewrite(path, created_at="not-a-date")
+        adapter = HandoffFileAdapter(self.handoffs_dir)
+        result = adapter.collect(now=NOW)
+        self.assertEqual(len(result.observations), 0)
+        self.assertFalse(result.errors_or_empty())
 
 
 if __name__ == "__main__":
