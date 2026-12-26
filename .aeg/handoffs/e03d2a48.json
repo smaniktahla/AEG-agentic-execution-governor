@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0",
+  "handoff_id": "e03d2a48",
+  "created_at": "2026-12-26T18:45:45Z",
+  "created_by": "ralf:qwen4-35b-a3b",
+  "supersedes": null,
+  "status": "active",
+  "task": {
+    "atq_id": null,
+    "title": "§7 item 3 / E6 — real cross-agent handoff proof",
+    "objective": "Complete epic E6: acceptance tests T13/T14/T22/T23 green, a real handoff exchanged cross-agent over hcom, and the epic closed with evidence — not description.",
+    "repo": "aeg/AEG-agentic-execution-governor",
+    "kind": "ralf_engineering"
+  },
+  "repository_state": {
+    "branch": "ralf/aeg-handoff-e6",
+    "commit": "a0671b6",
+    "base_commit": "a0671b6437e165f2519b01267f4a0f51ab8b4287",
+    "worktree": "dirty",
+    "uncommitted_paths": [
+      "andoff_schema/__init__.py",
+      "CHECKPOINT.md.bak-20261221-casestudy",
+      "handoff_schema/consume.py",
+      "handoff_schema/test_e6_resume.py",
+      "scripts_e6_emit_handoff.py"
+    ],
+    "pr": null
+  },
+  "progress": {
+    "done": [
+      "E1 canonical schema + deterministic validator (merged)",
+      "E2 human-readable renderer (merged)",
+      "E3 producer adapters hermes/generic + CLI (merged)",
+      "E4 AEG handoff_file ingestion adapter (merged)",
+      "E5 ATQ linkage + gated reassignment (PR #12 merged d47748d)",
+      "E6 consumer utility handoff_schema/consume.py (read-only, CLI + module)",
+      "E6 acceptance tests T13/T14/T22/T23 (handoff_schema/test_e6_resume.py)"
+    ],
+    "in_progress": [
+      "Live cross-agent handoff exchange via hcom (Claude-polo consumption)",
+      "PR review by Antigravity + merge"
+    ],
+    "pending": [
+      "Update design/handoff-schema-epic.md checkboxes from evidence",
+      "CHECKPOINT.md P27 entry"
+    ]
+  },
+  "epistemics": {
+    "verified": [
+      {
+        "claim": "handoff_schema suite is green with the E6 consumer + tests",
+        "evidence": "python3 -m unittest handoff_schema.test_* → 96/96 OK (2026-12-26)",
+        "verified_at": "2026-12-26T00:00:00Z"
+      },
+      {
+        "claim": "forecasting-prototype suite unaffected by E6",
+        "evidence": "python3 -m unittest discover -s tests (forecasting-prototype) → 107/107 OK (2026-12-26)",
+        "verified_at": "2026-12-26T00:00:00Z"
+      },
+      {
+        "claim": "fresh-process consumer resolves resume from the file alone",
+        "evidence": "test_e6_resume.py TestT13 spawns a fresh interpreter with minimal env; passes",
+        "verified_at": "2026-12-26T00:00:00Z"
+      }
+    ],
+    "claimed": [
+      {
+        "claim": "A second agent can resume the E6 task from this document + repo alone",
+        "by": "ralf:qwen4-35b-a3b",
+        "confidence": "high",
+        "verified_at": null
+      }
+    ],
+    "decisions": [
+      {
+        "decision": "E6 test temp artifacts live outside the repo (tempdir)",
+        "by": "ralf:qwen4-35b-a3b",
+        "rationale": "writing artifacts into the working tree changes live git state between produce and consume (observed T22 failure), which is a test artifact, not a product defect",
+        "at": "2026-12-26T00:00:00Z"
+      }
+    ],
+    "assumptions": []
+  },
+  "open_questions": [
+    "Should the collector index .aeg/handoffs/ automatically once E6 closes?"
+  ],
+  "blockers": [
+    {
+      "reason": "PR review (Antigravity) + owner merge decision pending",
+      "gate": "owner",
+      "resolved": false
+    }
+  ],
+  "acceptance_criteria": [
+    "T13/T14/T22/T23 tests pass in handoff_schema.test_e6_resume.py",
+    "A real handoff document is exchanged with a second agent over hcom and consumed successfully",
+    "design/handoff-schema-epic.md checkboxes updated from evidence",
+    "CHECKPOINT.md updated (P27)"
+  ],
+  "resume": {
+    "entry_point": "design/handoff-schema-epic.md §B4 + §B8, handoff_schema/test_e6_resume.py",
+    "first_actions": [
+      "python3 -m unittest handoff_schema.test_e6_resume -v",
+      "python3 -m handoff_schema.consume .aeg/handoffs/<this-id>.json --repo .",
+      "Check PR review state; merge when owner approves"
+    ]
+  },
+  "authority": {
+    "scope": "Complete §7 item 3 epic E6 in smaniktahla/AEG-agentic-execution-governor; read-only on source systems; zero commercial inference; GitHub work limited to smaniktahla's authorized repos.",
+    "carried_from": "Salil brief 2026-12-26 (AEG development resumption with hcom agents)",
+    "expands_authority": false,
+    "stop_directives": [
+      "Zero commercial inference budget without explicit authorization"
+    ]
+  },
+  "provenance": {
+    "author_label": "Author: Ralf (Hermes/Qwen4-35B-A3B)",
+    "marker": "ENGINEERING_TEST_REQUEST request=e03d2a48 from=ralf next=claude"
+  }
+}
