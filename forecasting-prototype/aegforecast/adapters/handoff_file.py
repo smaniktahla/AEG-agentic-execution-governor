@@ -30,17 +30,68 @@ Design constraints honoured (per the AEG brief + epic E4):
   UNKNOWN, never fabricated.
 - **Never zero-fills.** A handoff with empty epistemic lists yields no rows for
   that tier (honest absence), not `0` observations of value zero.
+- **Shape-checked before trust.** Arbitrary JSON under `handoffs_root` is not
+  ingested as telemetry — a local structural check (schema_version,
+  handoff_id, created_by, epistemics shape) must pass first; files that fail
+  it are skipped with an error, not partially trusted.
+- **No fabricated freshness.** A missing/unparseable `created_at` is skipped
+  with an error, never defaulted to collection time — that would read a
+  stale handoff as live.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Optional
 
 from ..types import Availability, Observation
 from .base import AdapterCapabilities, AdapterResult, TelemetryAdapter
 from .codex_jsonl import iso_to_epoch
+
+# Minimal, LOCAL structural check (Antigravity review finding H8-3). This is
+# deliberately NOT an import of the sibling `handoff_schema` package: the
+# forecasting prototype stays stdlib-only and independently testable (see
+# module docstrings elsewhere in this tree), and the two packages are only
+# loosely coupled by design (design/handoff-schema.md §7: "AEG can ingest the
+# file ... using the same digests. No schema change to AEG is required to
+# produce handoffs."). These constants mirror handoff_schema/schema.py and
+# validate.py's rules 1/2/4 at the time of writing; they exist only to keep
+# arbitrary/malformed JSON from being trusted as MEASURED/INFERRED telemetry,
+# not to replace the canonical validator for producers/consumers.
+_SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.0"})
+_REQUIRED_TOP_FIELDS = frozenset({
+    "schema_version", "handoff_id", "created_at", "created_by", "status",
+    "epistemics",
+})
+_HANDOFF_ID_RE = re.compile(r"^[0-9a-f]{8}$")
+_CREATED_BY_RE = re.compile(r"^[a-z][a-z0-9_-]*:[a-z0-9._-]+$")
+
+
+def _shape_check_errors(doc: dict) -> list[str]:
+    """Reject arbitrary/invalid JSON before it is ingested as a handoff.
+
+    Returns a list of problems (empty == looks like a handoff). Not the
+    canonical validator — see module comment above.
+    """
+    errors = []
+    missing = _REQUIRED_TOP_FIELDS - doc.keys()
+    if missing:
+        errors.append(f"missing required field(s): {sorted(missing)}")
+    sv = doc.get("schema_version")
+    if sv not in _SUPPORTED_SCHEMA_VERSIONS:
+        errors.append(f"unsupported schema_version: {sv!r}")
+    hid = doc.get("handoff_id")
+    if hid is not None and not (isinstance(hid, str) and _HANDOFF_ID_RE.match(hid)):
+        errors.append(f"malformed handoff_id: {hid!r}")
+    cb = doc.get("created_by")
+    if cb is not None and not (isinstance(cb, str) and _CREATED_BY_RE.match(cb)):
+        errors.append(f"malformed created_by: {cb!r}")
+    ep = doc.get("epistemics")
+    if ep is not None and not isinstance(ep, dict):
+        errors.append("epistemics is not an object")
+    return errors
 
 # Handoff epistemic tier -> AEG availability. `decisions` are recorded choices
 # (authoritative within the document), so they map to MEASURED like verified
@@ -118,10 +169,23 @@ class HandoffFileAdapter(TelemetryAdapter):
             result.errors.append(f"{path}: not a JSON object")
             return
 
+        shape_errors = _shape_check_errors(doc)
+        if shape_errors:
+            result.errors.append(
+                f"{path}: not a valid handoff document — {'; '.join(shape_errors)}")
+            return
+
         handoff_id = doc.get("handoff_id") or os.path.splitext(os.path.basename(path))[0]
         source = f"handoff-file:{handoff_id}"
-        created = iso_to_epoch(doc.get("created_at"))
-        observed_at = created if created is not None else now
+        observed_at = iso_to_epoch(doc.get("created_at"))
+        if observed_at is None:
+            # H8-4: a missing/unparseable created_at must NOT fall back to
+            # `now` — that would fabricate freshness (a handoff written years
+            # ago would read as live). Honest unknown: skip, report why.
+            result.errors.append(
+                f"{path}: missing or unparseable created_at; skipping rather "
+                "than fabricating freshness from collection time")
+            return
 
         ep = doc.get("epistemics") or {}
         if not isinstance(ep, dict):
@@ -149,9 +213,17 @@ class HandoffFileAdapter(TelemetryAdapter):
 
         Reuses the PR-#69 `checkpoint.json` digest shape. The digest value is a
         hash string, which is not a numeric quantity, so it is recorded as a
-        presence flag (1.0) with the digest text carried in the source/field
-        identity rather than invented into a float. Absent digests emit nothing
-        (UNKNOWN), never a fabricated zero.
+        presence flag (1.0) — never invented into a float — and the digest
+        kind + hash travel in `source` (H8-2: previously both rows were
+        identical, carrying neither the kind nor the hash, and — because the
+        store's unique constraint is (source, field, observed_at, value,
+        unit) — an identical pair could silently collapse to one row on
+        insert). `field` stays the fixed, canonical `handoff.checkpoint_digest`
+        (the adapter's declared `observation_fields` is a finite, known set;
+        the variable part belongs in `source`, which carries free-form
+        per-record identity elsewhere in this adapter too, e.g.
+        `handoff-file:<id>`). Absent digests emit nothing (UNKNOWN), never a
+        fabricated zero.
         """
         checkpoint = doc.get("checkpoint")
         if not isinstance(checkpoint, dict):
@@ -166,7 +238,7 @@ class HandoffFileAdapter(TelemetryAdapter):
                 availability=Availability.MEASURED,
                 confidence=0.9,
                 observed_at=observed_at,
-                source=source,
+                source=f"{source}:{key}={checkpoint[key]}",
                 field=_FIELD_PREFIX + "checkpoint_digest",
                 unit="presence",
             ))
