@@ -5,14 +5,18 @@ authoritative ``title``/``repo``/``kind`` without duplicating ATQ's lifecycle
 ownership (design principle P1: *reference, don't duplicate*).
 
 Hard invariants (E5 acceptance / T17):
-- **Read-only.** The only network path is HTTP ``GET``; the only optional
-  database path is SQLite opened with a ``mode=ro`` URI. Nothing here ever
-  calls an ATQ mutation or opens ``tasks.db`` for write.
+- **Read-only.** The only network path is HTTP ``GET``. No database path exists
+  (this module never imports ``sqlite3``; ``tasks.db`` is touched only by the
+  ATQ service itself, never by handoff code). Nothing here ever calls an ATQ
+  mutation.
 - **Never fabricate.** An unreachable API, a missing task, or a malformed
   record yields ``None`` — callers keep their existing values.
 - **Pure enrichment.** ``enrich_handoff`` returns a *new* document and only
   fills fields that are currently empty; it never overwrites non-empty data
   and never mutates its inputs.
+- **Escaped URLs.** ``atq_id`` is percent-quoted (``urllib.parse.quote``) into
+  the request path, so an id containing ``/`` or ``..`` cannot alter the URL
+  structure or escape the ``/tasks/`` prefix (L1).
 
 ATQ record shape (live API, ``GET /tasks/<id>``): ``type`` carries the kind
 (``ralf_engineering`` etc.), ``context`` is a JSON string (or object) with
@@ -23,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
@@ -95,7 +100,10 @@ def fetch_atq_task(
     """
     if not atq_id or not isinstance(atq_id, str):
         return None
-    url = f"{base_url or atq_api_url()}/tasks/{atq_id}"
+    # L1: quote the id so path-hostile values ('../', '/', '%') cannot alter
+    # the request structure; a valid id passes through unchanged (quote is
+    # identity-safe for [A-Za-z0-9._~-]).
+    url = f"{base_url or atq_api_url()}/tasks/{urllib.parse.quote(atq_id, safe='')}"
     if opener is None:
         def opener(request_url: str, request_timeout: float) -> bytes:
             request = urllib.request.Request(request_url, method="GET")

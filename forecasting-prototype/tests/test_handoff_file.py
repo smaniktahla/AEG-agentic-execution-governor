@@ -16,22 +16,37 @@ Run: python3 -m unittest discover -s tests -v   (from prototype root)
 import json
 import os
 import tempfile
+import time
 import unittest
+from datetime import datetime, timezone
 
 from aegforecast.adapters import HandoffFileAdapter
 from aegforecast.collector.snapshot import build_snapshot
 from aegforecast.collector.store import TelemetryStore
 from aegforecast.types import Availability
 
-NOW = 1_000_000.0
+# Contract rule #6 (snapshot-api-contract.md): fixtures use time.time()-relative
+# timestamps — fixed epochs drift and silently flip live/historical
+# classifications. NOW is captured at import; created_at derives from the SAME
+# epoch so observed_at (which the adapter takes from created_at) and `now`
+# stay consistent no matter when the suite runs.
+NOW = time.time()
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+CREATED_AT = _iso(NOW)
 
 
 def write_handoff(root: str, handoff_id: str, *, epistemics: dict | None = None,
-                  created_at: str = "2026-12-22T15:54:35Z",
+                  created_at: str | None = None,
                   checkpoint: dict | None = None) -> str:
     """Write a handoff JSON under <root>/.aeg/handoffs/<id>.json (hidden dir)."""
     handoffs_dir = os.path.join(root, ".aeg", "handoffs")
     os.makedirs(handoffs_dir, exist_ok=True)
+    created_at = created_at or CREATED_AT
     doc = {
         "schema_version": "1.0",
         "handoff_id": handoff_id,
@@ -115,8 +130,8 @@ class TestEpistemicMapping(unittest.TestCase):
     def test_tier_values_are_entry_counts(self):
         write_handoff(self.tmp, "dddd4444", epistemics={
             "verified": [
-                {"claim": "v1", "evidence": "e1", "verified_at": "2026-12-22T15:54:35Z"},
-                {"claim": "v2", "evidence": "e2", "verified_at": "2026-12-22T15:54:35Z"},
+                {"claim": "v1", "evidence": "e1", "verified_at": CREATED_AT},
+                {"claim": "v2", "evidence": "e2", "verified_at": CREATED_AT},
             ],
             "claimed": [], "decisions": [], "assumptions": [],
         })
@@ -170,7 +185,7 @@ class TestAdditiveSnapshot(unittest.TestCase):
         try:
             write_handoff(self.tmp, "gggg7777", epistemics={
                 "verified": [{"claim": "v", "evidence": "e",
-                              "verified_at": "2026-12-22T15:54:35Z"}],
+                              "verified_at": CREATED_AT}],
                 "claimed": [], "decisions": [], "assumptions": [],
             })
             adapter = HandoffFileAdapter(os.path.join(self.tmp, ".aeg", "handoffs"))

@@ -57,11 +57,29 @@ def render(handoff: HandoffLike) -> str:
     add("")
     add(f"**Handoff ID:** `{h.handoff_id}`")
     add(f"**Created:** `{h.created_at}`")
-    add(f"**Author:** {h.provenance.author_label or h.created_by}")
+    # H2: author_label may already start with "Author: " (producers emit that
+    # shape); strip a leading duplicate instead of rendering "**Author:** Author: ...".
+    author = h.provenance.author_label or h.created_by
+    if author.startswith("Author: "):
+        author = author[len("Author: "):]
+    add(f"**Author:** {author}")
     add(f"**Agent:** `{h.created_by}`")
     add(f"**Schema:** v{h.schema_version}")
     add(f"**Status:** {h.status}")
     add(f"**Supersedes:** {h.supersedes or _NONE}")
+    add("")
+
+    # --- Authority (H2: scope + stop directives must never be dropped) --------
+    add("## Authority")
+    add(f"- **Scope:** {h.authority.scope or _NONE}")
+    add(f"- **Carried from:** {h.authority.carried_from or _NONE}")
+    add(f"- **Expands authority:** {h.authority.expands_authority}")
+    if h.authority.stop_directives:
+        add("- **Stop directives:**")
+        for sd in h.authority.stop_directives:
+            add(f"  - {sd}")
+    else:
+        add("- **Stop directives:** none")
     add("")
 
     # --- Task -----------------------------------------------------------------
@@ -76,7 +94,7 @@ def render(handoff: HandoffLike) -> str:
     add("## Repository state")
     add(f"- **Branch:** `{h.repository_state.branch}`")
     add(f"- **Commit:** `{h.repository_state.commit}`")
-    add(f"- **Base commit:** `{h.repository_state.base_commit or _NONE}`")
+    add(f"- **Base commit:** {h.repository_state.base_commit or _NONE}")
     add(f"- **Worktree:** {h.repository_state.worktree}")
     if h.repository_state.uncommitted_paths:
         add("- **Uncommitted paths:**")
@@ -169,8 +187,11 @@ def render(handoff: HandoffLike) -> str:
     add("")
 
     # --- Trailing protocol marker (final line) --------------------------------
-    add("---")
-    add(h.provenance.marker)
+    # L2: an empty marker must not leave a dangling '---' separator; the marker
+    # is the final line only when one is actually recorded.
+    if h.provenance.marker:
+        add("---")
+        add(h.provenance.marker)
 
     return "\n".join(lines) + "\n"
 
@@ -192,6 +213,10 @@ def main(argv: list[str]) -> int:
         md = render_file(args.file)
     except HandoffError as exc:
         print(str(exc))
+        print("FAIL")
+        return 1
+    except (OSError, ValueError) as exc:  # M6: missing file / malformed JSON
+        print(f"ERROR: cannot read/parse {args.file}: {exc}")
         print("FAIL")
         return 1
     if args.output:

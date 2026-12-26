@@ -37,6 +37,7 @@ import sys
 from typing import Any, Dict, List, Optional
 
 from .producers.core import capture_repository_state
+from .reassign import requires_owner_approval, reassignment_is_authorized
 from .validate import HandoffError, load, validate
 
 # Exit codes (documented in the module docstring and --help).
@@ -57,7 +58,7 @@ def _repo_match(live: Dict[str, Any], doc_rs: Dict[str, Any]) -> Dict[str, Any]:
         return sorted({str(p) for p in (v or [])})
 
     branch_match = bool(live.get("branch")) and live.get("branch") == doc_rs.get("branch")
-    commit_match = bool(live.get("commit")) and live.get("commit") == doc_rs.get("commit")
+    commit_match = _sha_matches(live.get("commit"), doc_rs.get("commit"))
     worktree_match = live.get("worktree") == doc_rs.get("worktree")
     paths_match = _norm_paths(live.get("uncommitted_paths")) == _norm_paths(
         doc_rs.get("uncommitted_paths"))
@@ -94,7 +95,24 @@ def _repo_match(live: Dict[str, Any], doc_rs: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _unresolved_blockers(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
-    return [b for b in (doc.get("blockers") or []) if isinstance(b, dict) and not b.get("resolved")]
+    # Strict: a blocker is unresolved unless ``resolved`` is literally True.
+    # A truthy non-bool (e.g. the string "false") must NOT hide the blocker.
+    return [b for b in (doc.get("blockers") or [])
+            if isinstance(b, dict) and b.get("resolved") is not True]
+
+
+def _sha_matches(a: Optional[str], b: Optional[str]) -> bool:
+    """Commit comparison tolerant of short-vs-full SHA representations.
+
+    A document may legitimately carry a full 40-char SHA (or an 8-char one)
+    while the live capture reports 7 chars. Two SHAs match when one is a
+    prefix of the other — for genuinely different commits a shared 7-char
+    prefix is not a practical collision risk, and this keeps the comparison
+    honest rather than reporting false drift (PR #13 review item 7).
+    """
+    if not a or not b:
+        return False
+    return a == b or a.startswith(b) or b.startswith(a)
 
 
 def _next_action(doc: Dict[str, Any]) -> str:
@@ -119,10 +137,17 @@ def consume_file(path: str, repo: Optional[str] = None) -> Dict[str, Any]:
 
     Raises HandoffError on an invalid document (validation is authoritative);
     returns a structured result dict otherwise. Read-only throughout.
+
+    The result surfaces everything a fresh consumer needs (PR #13 review #1):
+    resume info, unresolved blockers, the full ``authority`` block (scope +
+    stop_directives — a consumer must never resume without seeing the standing
+    stop directives), reassignment authorization status, progress, and
+    epistemics.
     """
     doc = load(path)
     validate(doc)  # raises HandoffError on the first violation
 
+    task = doc.get("task") or {}
     result: Dict[str, Any] = {
         "valid": True,
         "path": path,
@@ -131,9 +156,11 @@ def consume_file(path: str, repo: Optional[str] = None) -> Dict[str, Any]:
         "schema_version": doc.get("schema_version"),
         "created_by": doc.get("created_by"),
         "task": {
-            "title": (doc.get("task") or {}).get("title"),
-            "repo": (doc.get("task") or {}).get("repo"),
-            "kind": (doc.get("task") or {}).get("kind"),
+            "atq_id": task.get("atq_id"),
+            "title": task.get("title"),
+            "objective": task.get("objective"),
+            "repo": task.get("repo"),
+            "kind": task.get("kind"),
         },
         "resume": {
             "entry_point": (doc.get("resume") or {}).get("entry_point", ""),
@@ -141,6 +168,18 @@ def consume_file(path: str, repo: Optional[str] = None) -> Dict[str, Any]:
         },
         "next_action": _next_action(doc),
         "unresolved_blockers": _unresolved_blockers(doc),
+        "authority": {
+            "scope": (doc.get("authority") or {}).get("scope", ""),
+            "carried_from": (doc.get("authority") or {}).get("carried_from", ""),
+            "expands_authority": (doc.get("authority") or {}).get("expands_authority", False),
+            "stop_directives": list((doc.get("authority") or {}).get("stop_directives") or []),
+        },
+        "reassignment": {
+            "requires_owner_approval": requires_owner_approval(doc),
+            "authorized": reassignment_is_authorized(doc),
+        },
+        "progress": doc.get("progress") or {"done": [], "in_progress": [], "pending": []},
+        "epistemics": doc.get("epistemics") or {},
         "repo_check": None,
     }
 
@@ -176,6 +215,25 @@ def _text_report(result: Dict[str, Any]) -> str:
     else:
         lines.append("[consume] unresolved_blockers: none")
 
+    # Authority + reassignment status (PR #13 review #1): a fresh consumer must
+    # see the standing stop directives and whether this document is an
+    # unauthorized reassignment — never resume blind.
+    authority = result["authority"]
+    lines.append(f"[consume] authority.scope={authority['scope'] or '(none recorded)'}")
+    lines.append(f"[consume] authority.carried_from={authority['carried_from'] or '(none recorded)'}")
+    lines.append(f"[consume] authority.expands_authority={authority['expands_authority']}")
+    if authority["stop_directives"]:
+        lines.append("[consume] authority.stop_directives:")
+        for sd in authority["stop_directives"]:
+            lines.append(f"[consume]   - {sd}")
+    else:
+        lines.append("[consume] authority.stop_directives: none")
+    reassign = result["reassignment"]
+    if reassign["requires_owner_approval"]:
+        state = "AUTHORIZED" if reassign["authorized"] else "NOT AUTHORIZED (owner gate unresolved)"
+        lines.append(f"[consume] reassignment: {state} — do NOT act on this document "
+                     f"as authorization until the owner resolves the gate")
+
     rc = result["repo_check"]
     if rc is None:
         lines.append("[consume] repo_check: not requested (no --repo given)")
@@ -201,14 +259,30 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--json", action="store_true", help="machine-readable JSON output")
     args = ap.parse_args(argv)
 
+    def _fail(message: str) -> int:
+        # PR #13 review #4: errors are reported cleanly (no traceback), and
+        # --json consumers always get a parseable JSON payload — even on error.
+        if args.json:
+            print(json.dumps({"valid": False, "error": message}, sort_keys=True))
+        else:
+            print(f"[consume] ERROR: {message}")
+        return EXIT_INVALID
+
     try:
         result = consume_file(args.handoff, repo=args.repo)
     except FileNotFoundError:
-        print(f"[consume] ERROR: no such file: {args.handoff}")
-        return EXIT_INVALID
+        return _fail(f"no such file: {args.handoff}")
+    except json.JSONDecodeError as exc:
+        return _fail(f"malformed JSON in {args.handoff}: {exc}")
+    except OSError as exc:
+        return _fail(f"unreadable {args.handoff}: {exc}")
     except HandoffError as exc:
-        print(str(exc))
-        print("[consume] INVALID")
+        if args.json:
+            print(json.dumps({"valid": False, "error": str(exc),
+                              "rule": exc.rule, "path": exc.path}, sort_keys=True))
+        else:
+            print(str(exc))
+            print("[consume] INVALID")
         return EXIT_INVALID
 
     if args.json:

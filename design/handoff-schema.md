@@ -155,12 +155,23 @@ output, no network, no LLM, no clock beyond optional timestamp checks. It enforc
 2. Required keys present; correct types.
 3. `handoff_id` matches `^[0-9a-f]{8}$`.
 4. `created_by` matches `^[a-z][a-z0-9_-]*:[a-z0-9._-]+$` (the `<agent>:<model>` form).
-5. `repository_state.worktree == "dirty"` ⇒ `uncommitted_paths` non-empty.
-6. Every `verified[]` entry has a non-empty `evidence` and `verified_at`.
-7. Every `claimed[]` entry has `verified_at == null` (else it belongs in `verified`).
+5. `repository_state` is complete and self-consistent: `branch`/`commit` are
+   non-empty, `base_commit` is null or non-empty, `worktree` ∈ `{clean, dirty}`,
+   and `worktree == "dirty"` ⇒ `uncommitted_paths` non-empty (and `clean` ⇒ empty).
+6. Every `verified[]` entry has a non-empty `claim`, `evidence`, and `verified_at`.
+7. Every `claimed[]` entry has a non-empty `claim`/`by`, a `confidence` ∈
+   `{low, medium, high}`, and `verified_at == null` (else it belongs in `verified`).
 8. `authority.expands_authority == false` (hard invariant).
-9. `blockers[].gate` ∈ `{owner, agent, external}`.
+9. `blockers[].gate` ∈ `{owner, agent, external}`; each blocker has a non-empty
+   `reason` and a JSON-boolean `resolved` (never a truthy non-bool such as `"false"`).
 10. No duplicate `handoff_id` within a handoff set (when validating a directory).
+11. **Reassignment gate:** if the protocol marker is present and grammatical, and
+    its `next` differs from `from`, the document must carry a `gate: "owner"`
+    blocker. The marker is a *signal*, never authorization; the validator only
+    checks the gate *exists* — resolution is the consumer's authorization check
+    (`reassign.reassignment_is_authorized`, which requires *every* owner gate to be
+    `resolved: true`). A non-empty marker that fails the grammar is rejected, so a
+    malformed marker can never silently bypass this rule.
 
 Validation is **structural only** — it never tries to judge whether a claim is true.
 That judgment stays human/owner, consistent with "authorship is never authorization."

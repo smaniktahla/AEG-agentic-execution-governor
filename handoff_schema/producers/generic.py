@@ -35,11 +35,14 @@ def produce_generic(
     created_at: Optional[str] = None,
     supersedes: Optional[str] = None,
     status: str = "active",
+    repo_slug: Optional[str] = None,
 ) -> Handoff:
     """Build a handoff from *repo* + explicit inputs.
 
     ``repository_state`` is captured live from *repo* unless explicitly supplied,
     so two producers pointed at the same repo emit identical state (E3 core).
+    ``repo_slug`` overrides the origin-derived ``task.repo`` (H7): pass None to
+    keep the honest origin-derived value (or None when no origin exists).
     """
     if repository_state is None:
         repository_state = capture_repository_state(repo)
@@ -48,7 +51,7 @@ def produce_generic(
         "atq_id": atq_id,
         "title": title,
         "objective": objective,
-        "repo": _repo_slug(repo),
+        "repo": repo_slug if repo_slug is not None else _repo_slug(repo),
         "kind": kind,
     }
 
@@ -75,11 +78,25 @@ def produce_generic(
 
 
 def _repo_slug(repo: str) -> Optional[str]:
-    """Best-effort ``owner/repo`` from a local path; None if not derivable."""
-    import os
-    path = os.path.abspath(repo)
-    parts = [p for p in path.split(os.sep) if p]
-    # Common layouts: .../work/<owner>/<repo> or .../<repo>
-    if len(parts) >= 2:
-        return f"{parts[-2]}/{parts[-1]}"
-    return parts[-1] if parts else None
+    """Derive ``owner/repo`` from the repository's ORIGIN remote.
+
+    H7: never fabricate a slug from parent directory names (that produced bogus
+    values like ``aeg/AEG-agentic-execution-governor`` on AI2 and silently blocked
+    ``--enrich`` from filling the real ATQ repo). Parse ``git remote get-url origin``
+    (https and ssh forms); return None when no origin or it is unparseable, so
+    ``task.repo`` stays an honest unknown and ``--enrich`` can fill it.
+    """
+    import re
+    import subprocess
+    try:
+        url = subprocess.run(
+            ["git", "-C", repo, "remote", "get-url", "origin"],
+            capture_output=True, text=True, check=True, timeout=30,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+    # https://github.com/owner/repo(.git)  |  git@github.com:owner/repo(.git)
+    m = re.search(r"(?:https?://[^/]+/|[^@]+@[^:]+:)([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?(?:[/?#].*)?$", url)
+    if not m:
+        return None
+    return f"{m.group(1)}/{m.group(2)}"

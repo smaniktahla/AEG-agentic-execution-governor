@@ -124,6 +124,7 @@ class TestRepoState(unittest.TestCase):
     def test_t11_clean_worktree_ok(self):
         doc = load_real()
         doc["repository_state"]["worktree"] = "clean"
+        doc["repository_state"]["uncommitted_paths"] = []
         self.assertTrue(validate(doc))
 
 
