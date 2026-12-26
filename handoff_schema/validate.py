@@ -21,8 +21,11 @@ from typing import Any, Iterable
 try:  # package context (imported, or `python3 -m handoff_schema.validate`)
     from .schema import (
         BLOCKER_GATE_VALUES,
+        CONFIDENCE_VALUES,
+        Handoff,
         REQUIRED_TOP_FIELDS,
         SCHEMA_VERSION,
+        STATUS_VALUES,
         SUPPORTED_VERSIONS,
         WORKTREE_VALUES,
     )
@@ -34,8 +37,11 @@ except ImportError:  # direct-script context (`python3 handoff_schema/validate.p
     _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
     from handoff_schema.schema import (
         BLOCKER_GATE_VALUES,
+        CONFIDENCE_VALUES,
+        Handoff,
         REQUIRED_TOP_FIELDS,
         SCHEMA_VERSION,
+        STATUS_VALUES,
         SUPPORTED_VERSIONS,
         WORKTREE_VALUES,
     )
@@ -68,7 +74,17 @@ def _is_list(v: Any) -> bool:
 
 def validate(doc: Any) -> bool:
     """Return True iff *doc* (already-parsed JSON object) is a valid v1.0 handoff.
-    Raises HandoffError on the first violation (deterministic order)."""
+    Raises HandoffError on the first violation (deterministic order).
+
+    H6: structural enforcement covers the full §3 shape — status enum, created_at,
+    supersedes lineage, repository_state completeness, progress/epistemics/blockers
+    field types, strict-bool ``resolved``, and marker grammar. The validator never
+    judges truth, only structure.
+    """
+    # M6: accept a typed Handoff as well as a raw dict (render/reassign already
+    # do; validate was the odd one out).
+    if isinstance(doc, Handoff):
+        doc = doc.to_dict()
     _require(isinstance(doc, dict), "type", "$", "document must be a JSON object")
 
     # Rule 1 — version gate.
@@ -90,48 +106,122 @@ def validate(doc: Any) -> bool:
     _require(isinstance(hid, str) and _HANDOFF_ID_RE.match(hid) is not None,
              "handoff-id", "$.handoff_id", f"must match ^[0-9a-f]{{8}}$, got {hid!r}")
 
+    # H6.1 — status enum + created_at + supersedes lineage.
+    st = doc.get("status")
+    _require(st in STATUS_VALUES, "status-enum", "$.status",
+             f"must be one of {sorted(STATUS_VALUES)}, got {st!r}")
+    created_at = doc.get("created_at")
+    _require(isinstance(created_at, str) and created_at.strip(),
+             "created-at", "$.created_at", "must be a non-empty string")
+    sup = doc.get("supersedes")
+    _require(sup is None or (isinstance(sup, str) and _HANDOFF_ID_RE.match(sup) is not None
+                             and sup != hid),
+             "supersedes", "$.supersedes",
+             f"must be null or a valid handoff_id different from this document's, got {sup!r}")
+
     # Rule 4 — created_by <agent>:<model>.
     cb = doc.get("created_by")
     _require(isinstance(cb, str) and _CREATED_BY_RE.match(cb) is not None,
              "created-by", "$.created_by", f"must be <agent>:<model>, got {cb!r}")
 
-    # Rule 5 — dirty worktree requires listed uncommitted paths.
+    # Rule 5 — dirty worktree requires listed uncommitted paths; H6.1 adds the
+    # reverse (clean ⇒ no listed paths) and repository_state completeness.
     rs = doc["repository_state"]
+    for key in ("branch", "commit"):
+        val = rs.get(key)
+        _require(isinstance(val, str) and val.strip(), "repo-state",
+                 f"$.repository_state.{key}", "must be a non-empty string")
+    base = rs.get("base_commit")
+    _require(base is None or (isinstance(base, str) and base.strip()),
+             "repo-state", "$.repository_state.base_commit",
+             "must be null or a non-empty string")
     wt = rs.get("worktree")
     _require(wt in WORKTREE_VALUES, "worktree-enum", "$.repository_state.worktree",
              f"must be 'clean' or 'dirty', got {wt!r}")
+    up = rs.get("uncommitted_paths")
+    _require(_is_list(up), "type", "$.repository_state.uncommitted_paths",
+             "must be a list")
     if wt == "dirty":
-        up = rs.get("uncommitted_paths")
-        _require(_is_list(up) and len(up) > 0, "dirty-worktree",
+        _require(len(up) > 0, "dirty-worktree",
                  "$.repository_state.uncommitted_paths",
                  "dirty worktree requires a non-empty uncommitted_paths list")
+    else:
+        _require(len(up) == 0, "clean-worktree",
+                 "$.repository_state.uncommitted_paths",
+                 "clean worktree cannot list uncommitted paths")
 
-    # Rules 6/7/9 — epistemic separation.
+    # H6.1 — progress sections must be lists of strings.
+    prog = doc["progress"]
+    for key in ("done", "in_progress", "pending"):
+        items = prog.get(key)
+        _require(_is_list(items) and all(isinstance(i, str) for i in items),
+                 "progress-shape", f"$.progress.{key}",
+                 "must be a list of strings")
+
+    # Rules 6/7/9 — epistemic separation (+ H6.1 field shapes).
     ep = doc["epistemics"]
     for key in ("verified", "claimed", "decisions", "assumptions"):
         _require(_is_list(ep.get(key)), "type", f"$.epistemics.{key}", "must be a list")
     for i, v in enumerate(ep["verified"]):
-        _require(isinstance(v, dict) and v.get("evidence") and v.get("verified_at"),
+        _require(isinstance(v, dict), "verified-shape", f"$.epistemics.verified[{i}]",
+                 "must be an object")
+        _require(isinstance(v.get("claim"), str) and v.get("claim").strip(),
+                 "verified-shape", f"$.epistemics.verified[{i}]",
+                 "verified entry requires non-empty claim")
+        _require(v.get("evidence") and v.get("verified_at"),
                  "verified-evidence", f"$.epistemics.verified[{i}]",
                  "verified entry requires non-empty evidence AND verified_at")
     for i, c in enumerate(ep["claimed"]):
-        _require(isinstance(c, dict) and c.get("verified_at") is None,
+        _require(isinstance(c, dict), "claimed-shape", f"$.epistemics.claimed[{i}]",
+                 "must be an object")
+        _require(isinstance(c.get("claim"), str) and c.get("claim").strip(),
+                 "claimed-shape", f"$.epistemics.claimed[{i}]",
+                 "claimed entry requires non-empty claim")
+        _require(isinstance(c.get("by"), str) and c.get("by").strip(),
+                 "claimed-shape", f"$.epistemics.claimed[{i}]",
+                 "claimed entry requires non-empty by")
+        conf = c.get("confidence")
+        _require(conf in CONFIDENCE_VALUES, "claimed-confidence",
+                 f"$.epistemics.claimed[{i}]",
+                 f"confidence must be one of {sorted(CONFIDENCE_VALUES)}, got {conf!r}")
+        _require(c.get("verified_at") is None,
                  "claimed-unverified", f"$.epistemics.claimed[{i}]",
                  "claimed entry must have verified_at == null (otherwise promote to verified)")
     for i, d in enumerate(ep["decisions"]):
-        _require(isinstance(d, dict) and d.get("decision") and d.get("by"),
+        _require(isinstance(d, dict), "decision-shape", f"$.epistemics.decisions[{i}]",
+                 "must be an object")
+        _require(isinstance(d.get("decision"), str) and d.get("decision").strip()
+                 and isinstance(d.get("by"), str) and d.get("by").strip(),
                  "decision-shape", f"$.epistemics.decisions[{i}]",
                  "decision requires decision + by")
     for i, a in enumerate(ep["assumptions"]):
-        _require(isinstance(a, dict) and a.get("assumption"),
+        _require(isinstance(a, dict), "assumption-shape", f"$.epistemics.assumptions[{i}]",
+                 "must be an object")
+        _require(isinstance(a.get("assumption"), str) and a.get("assumption").strip(),
                  "assumption-shape", f"$.epistemics.assumptions[{i}]",
                  "assumption requires assumption text")
+        _require(isinstance(a.get("status"), str) and a.get("status").strip(),
+                 "assumption-shape", f"$.epistemics.assumptions[{i}]",
+                 "assumption requires non-empty status")
 
-    # Rule 9 — blocker gate enum.
+    # Rule 9 — blocker gate enum (+ H6.1 reason/shape/strict-bool resolved).
     for i, b in enumerate(doc["blockers"]):
-        gate = b.get("gate") if isinstance(b, dict) else None
+        _require(isinstance(b, dict), "blocker-shape", f"$.blockers[{i}]",
+                 "must be an object")
+        _require(isinstance(b.get("reason"), str) and b.get("reason").strip(),
+                 "blocker-shape", f"$.blockers[{i}]",
+                 "blocker requires non-empty reason")
+        gate = b.get("gate")
         _require(gate in BLOCKER_GATE_VALUES, "blocker-gate", f"$.blockers[{i}]",
                  f"gate must be one of {sorted(BLOCKER_GATE_VALUES)}, got {gate!r}")
+        _require(isinstance(b.get("resolved"), bool), "blocker-resolved",
+                 f"$.blockers[{i}]", "resolved must be a JSON boolean, got "
+                 f"{type(b.get('resolved')).__name__}")
+
+    # H6.1 — string-list fields.
+    for key in ("open_questions", "acceptance_criteria"):
+        _require(all(isinstance(i, str) for i in doc[key]), "type", f"$.{key}",
+                 "must be a list of strings")
 
     # Rule 8 — authority never expanded (hard invariant).
     auth = doc["authority"]
@@ -147,7 +237,13 @@ def validate(doc: Any) -> bool:
     # authorization check (the validator never judges who resolved what).
     # The marker is a signal only; this rule never treats it as authorization.
     prov = doc.get("provenance")
-    parsed = parse_marker(prov.get("marker", "")) if isinstance(prov, dict) else None
+    marker = prov.get("marker", "") if isinstance(prov, dict) else ""
+    # H5.2 — a non-empty marker must be grammatical; a malformed marker used to
+    # silently bypass rule 11 (parse_marker returns None → no reassignment seen).
+    _require(not marker or parse_marker(marker) is not None, "marker-grammar",
+             "$.provenance.marker",
+             f"non-empty marker must match the protocol grammar, got {marker!r}")
+    parsed = parse_marker(marker)
     if parsed is not None and parsed["next"] != parsed["from"]:
         has_owner_gate = any(
             isinstance(b, dict) and b.get("gate") == "owner"
@@ -215,6 +311,10 @@ def main(argv: list[str]) -> int:
     except HandoffError as exc:
         if not args.quiet:
             print(str(exc))
+        print("FAIL")
+        return 1
+    except (OSError, ValueError) as exc:  # M6: missing file / malformed JSON
+        print(f"ERROR: cannot read/parse {args.file}: {exc}")
         print("FAIL")
         return 1
     if not args.quiet:

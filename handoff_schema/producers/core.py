@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import secrets
 import subprocess
+from dataclasses import fields
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -83,23 +84,53 @@ def _git(repo: str, *args: str) -> str:
         return ""
 
 
+def _git_raw(repo: str, *args: str) -> str:
+    """Read-only git call returning RAW stdout — no leading-whitespace strip.
+
+    ``git status --porcelain`` encodes an unstaged tracked modification as
+    ``' M path'`` (a leading space is semantically part of the XY status). A
+    blanket ``.strip()`` eats that leading space and shifts every later
+    ``line[3:]`` slice by one character, corrupting the first path. Callers
+    that parse porcelain MUST use this raw variant.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "-C", repo, *args],
+            capture_output=True, text=True, check=True, timeout=30,
+        )
+        return proc.stdout
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+def _short(commit: str, length: int = 7) -> str:
+    """Truncate a full SHA to *length* chars ('' stays '')."""
+    return commit[:length] if commit else ""
+
+
 def capture_repository_state(repo: str) -> Dict[str, Any]:
     """Read live git state for *repo* into a ``repository_state`` dict.
 
     Read-only: branch/commit/base_commit/worktree/uncommitted_paths. Determinism
     comes from reading the same repo the same way, so two producers pointed at the
-    same repo emit byte-identical state.
+    same repo emit byte-identical state. All SHAs are normalized to 7 chars so
+    ``commit`` and ``base_commit`` are comparable (M2). Porcelain parsing uses the
+    raw (non-stripping) git call so a leading-space status prefix is preserved
+    (H3).
     """
     branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     commit = _git(repo, "rev-parse", "--short=7", "HEAD")
-    base = (_git(repo, "merge-base", "HEAD", "main")
-            or _git(repo, "merge-base", "HEAD", "origin/main"))
-    porcelain = _git(repo, "status", "--porcelain")
+    base_full = (_git(repo, "merge-base", "HEAD", "main")
+                 or _git(repo, "merge-base", "HEAD", "origin/main"))
+    base = _short(base_full, 7) or None
+    porcelain = _git_raw(repo, "status", "--porcelain")
     paths: List[str] = []
     worktree = "clean"
     if porcelain:
         worktree = "dirty"
         for line in porcelain.splitlines():
+            if not line:
+                continue
             # porcelain v1: 'XY<space>path' (rename/copy may carry ' -> ')
             path = line[3:]
             if " -> " in path:
@@ -108,7 +139,7 @@ def capture_repository_state(repo: str) -> Dict[str, Any]:
     return {
         "branch": branch,
         "commit": commit,
-        "base_commit": base or None,
+        "base_commit": base,
         "worktree": worktree,
         "uncommitted_paths": paths,
         "pr": None,
@@ -116,11 +147,23 @@ def capture_repository_state(repo: str) -> Dict[str, Any]:
 
 
 def _build_epistemics(ep: Dict[str, List[Dict[str, Any]]]) -> Epistemics:
+    """Build Epistemics from producer-supplied dicts, filtering unknown keys.
+
+    H6.2: never pass raw ``**kwargs`` — a stray key in a producer-supplied entry
+    must degrade to the dataclass default rather than crash construction.
+    """
+    def _entries(raw: Any, target_cls):
+        if not isinstance(raw, list):
+            return []
+        allowed = {f.name for f in fields(target_cls)}
+        return [target_cls(**{k: v for k, v in item.items() if k in allowed})
+                for item in raw if isinstance(item, dict)]
+
     return Epistemics(
-        verified=[VerifiedFact(**v) for v in ep.get("verified", [])],
-        claimed=[Claim(**c) for c in ep.get("claimed", [])],
-        decisions=[Decision(**d) for d in ep.get("decisions", [])],
-        assumptions=[Assumption(**a) for a in ep.get("assumptions", [])],
+        verified=_entries(ep.get("verified"), VerifiedFact),
+        claimed=_entries(ep.get("claimed"), Claim),
+        decisions=_entries(ep.get("decisions"), Decision),
+        assumptions=_entries(ep.get("assumptions"), Assumption),
     )
 
 

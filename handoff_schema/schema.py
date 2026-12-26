@@ -12,7 +12,7 @@ handoff objects without hand-rolling dicts.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 SCHEMA_VERSION = "1.0"
 SUPPORTED_VERSIONS = frozenset({"1.0"})
@@ -48,7 +48,9 @@ class RepositoryState:
     base_commit: Optional[str] = None
     worktree: str = "clean"
     uncommitted_paths: list[str] = field(default_factory=list)
-    pr: Optional[str] = None
+    # Design §3: "number or URL, if one exists" — a PR number (int) or a URL
+    # (str). Keep permissive; the validator does not constrain this field.
+    pr: Optional[Union[int, str]] = None
 
 
 @dataclass
@@ -154,6 +156,12 @@ class Handoff:
         authority on whether the document is well-formed. Nested objects are
         reconstructed field-by-field, skipping keys absent from the source so
         dataclass defaults apply cleanly.
+
+        H6.2: the same unknown-key filtering applies to ``epistemics.*`` entries
+        and ``blockers`` — a stray key (e.g. ``by``/``confidence`` on an
+        assumption) must never crash construction with TypeError; it is dropped
+        here and judged (if it matters) by the validator. ``None`` epistemic
+        lists are tolerated as empty.
         """
         def _nested(key: str, target_cls):
             raw = d.get(key)
@@ -162,12 +170,26 @@ class Handoff:
             return target_cls(**{k: v for k, v in raw.items()
                                  if k in {f.name for f in fields(target_cls)}})
 
-        ep = d.get("epistemics", {}) or {}
+        def _entries(raw: Any, target_cls):
+            """Filter unknown keys per entry; tolerate None/empty lists."""
+            if not isinstance(raw, list):
+                return []
+            out = []
+            for item in raw:
+                if not isinstance(item, dict):
+                    continue
+                allowed = {f.name for f in fields(target_cls)}
+                out.append(target_cls(**{k: v for k, v in item.items() if k in allowed}))
+            return out
+
+        ep = d.get("epistemics") or {}
+        if not isinstance(ep, dict):
+            ep = {}
         epistemics = Epistemics(
-            verified=[VerifiedFact(**v) for v in ep.get("verified", []) if isinstance(v, dict)],
-            claimed=[Claim(**c) for c in ep.get("claimed", []) if isinstance(c, dict)],
-            decisions=[Decision(**x) for x in ep.get("decisions", []) if isinstance(x, dict)],
-            assumptions=[Assumption(**a) for a in ep.get("assumptions", []) if isinstance(a, dict)],
+            verified=_entries(ep.get("verified"), VerifiedFact),
+            claimed=_entries(ep.get("claimed"), Claim),
+            decisions=_entries(ep.get("decisions"), Decision),
+            assumptions=_entries(ep.get("assumptions"), Assumption),
         )
         return cls(
             schema_version=d.get("schema_version", SCHEMA_VERSION),
@@ -181,7 +203,7 @@ class Handoff:
             progress=_nested("progress", Progress),
             epistemics=epistemics,
             open_questions=list(d.get("open_questions", []) or []),
-            blockers=[Blocker(**b) for b in d.get("blockers", []) if isinstance(b, dict)],
+            blockers=_entries(d.get("blockers"), Blocker),
             acceptance_criteria=list(d.get("acceptance_criteria", []) or []),
             resume=_nested("resume", Resume),
             authority=_nested("authority", Authority),

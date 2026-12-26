@@ -40,6 +40,17 @@ def _previous() -> Handoff:
         acceptance_criteria=["ac1"],
         blockers=[{"reason": "blocked earlier", "gate": "external", "resolved": False}],
         resume={"entry_point": "read X", "first_actions": ["a1"]},
+        # T11 requires branch + commit + base_commit; a nonexistent repo yields
+        # empty state, so supply an honest explicit repository_state instead of
+        # relying on the live capture (which is empty here).
+        repository_state={
+            "branch": "main",
+            "commit": "a1b2c3d",
+            "base_commit": "a0b1c2d",
+            "worktree": "clean",
+            "uncommitted_paths": [],
+            "pr": None,
+        },
     )
     prev.handoff_id = "a1b2c3d4"
     return prev
