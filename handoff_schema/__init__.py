@@ -57,6 +57,12 @@ from .validate import (  # noqa: F401
     validate_file,
     validate_set,
 )
+from .consume import (  # noqa: F401
+    EXIT_DRIFT,
+    EXIT_INVALID,
+    EXIT_OK,
+    consume_file,
+)
 
 __all__ = [
     # schema (typed structure + constants)
@@ -89,6 +95,11 @@ __all__ = [
     "validate_directory",
     "validate_file",
     "validate_set",
+    # consume (E6 fresh-process resume)
+    "EXIT_DRIFT",
+    "EXIT_INVALID",
+    "EXIT_OK",
+    "consume_file",
     # render (human-readable projection)
     "render",
     "render_file",

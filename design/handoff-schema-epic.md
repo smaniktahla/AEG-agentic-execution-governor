@@ -136,11 +136,16 @@ checkable; "verified" means a test ran and passed against real data, not a descr
       present and typed; `blockers[].gate ∈ {owner, agent, external}`.
 
 ### B4 — Resume without history
-- [ ] **T13 self-contained resume:** given only the handoff JSON + the repo (no transcript,
+- [x] **T13 self-contained resume:** given only the handoff JSON + the repo (no transcript,
       no prior session), a consumer can resolve `resume.entry_point` and execute
       `resume.first_actions`. Tested by spawning a fresh process that reads only the file.
-- [ ] **T14 interruption mid-task:** a handoff written while a task is `in_progress`
+      *(E6: `test_e6_resume.py::TestT13` spawns a real fresh interpreter with minimal env;
+      consumer CLI `handoff_schema/consume.py` resolves entry point + actions; invalid docs
+      fail loudly with exit 1.)*
+- [x] **T14 interruption mid-task:** a handoff written while a task is `in_progress`
       still validates and its `progress.in_progress` is non-empty.
+      *(E6: `test_e6_resume.py::TestT14` — active mid-task doc validates; producer carries
+      in-flight state.)*
 
 ### B5 — Transport independence (hcom coordination)
 - [x] **T15 no transport dependency:** validation and resume succeed with hcom absent /
@@ -176,12 +181,22 @@ checkable; "verified" means a test ran and passed against real data, not a descr
       (this session's §7 item 3 work qualifies) validates under T1–T10.
       *(Real artifact `.aeg/handoffs/96661339.json` validates (`test_validate.py::
       test_t1_real_handoff_validates`); a fresh handoff produced from the live E5
-      working tree also validates.)*
-- [ ] **T22 fresh-consumer resume:** a second agent/fresh process, given only the
+      working tree also validates. E6 adds a second real artifact
+      `.aeg/handoffs/e03d2a48.json` produced from the in-flight E6 task — validated
+      + rendered, consumed via the CLI.)*
+- [x] **T22 fresh-consumer resume:** a second agent/fresh process, given only the
       handoff + repo, correctly states the next action and the current branch/commit —
       matching live `git` state, not a synthetic fixture.
-- [ ] **T23 cross-agent emit:** the same task handoff produced by two different agents
+      *(E6: `test_e6_resume.py::TestT22` produces from the real working tree and
+      consumes back via `consume_file(path, repo=REPO_ROOT)`; asserts reported
+      branch/commit equal live `git rev-parse`; a drifted handoff is reported as
+      MISMATCH, never silently trusted. Live second-agent confirmation tracked
+      under B8 exchange.)*
+- [x] **T23 cross-agent emit:** the same task handoff produced by two different agents
       (e.g. Hermes producer + generic producer) validates identically.
+      *(E6: `test_e6_resume.py::TestT23` — hermes session producer vs generic
+      producer: both validate; identical `repository_state`/`task`/`progress`/
+      `resume`; `created_by` differs by design; authority pinned false for both.)*
 
 **Pass rule for §7 item 3:** all of B1–B7 green **and** B8 executed against a real
 handoff. B8 is the gate that proves the schema is not a paper design.

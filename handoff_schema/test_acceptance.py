@@ -44,8 +44,11 @@ class TestT8FourWaySeparation(unittest.TestCase):
     def test_claim_in_assumptions_and_verified_without_evidence_rejected(self):
         doc = load_real()
         claim_text = "cross-tier-duplication-probe"
+        # M5: fixture must use real Assumption fields (assumption/status/
+        # validation_path) — invalid keys like ``by``/``confidence`` don't
+        # belong here and would crash a from_dict round-trip.
         doc["epistemics"]["assumptions"].append(
-            {"assumption": claim_text, "by": "ralf:qwen4-35b-a3b", "confidence": "low"}
+            {"assumption": claim_text, "status": "needs_validation", "validation_path": None}
         )
         # same claim pushed into verified WITHOUT evidence ⇒ must be rejected
         doc["epistemics"]["verified"].append(
@@ -78,13 +81,25 @@ class TestT11RepoStateCompleteness(unittest.TestCase):
 
 
 class TestT15NoTransportDependency(unittest.TestCase):
+    def _module_trees(self):
+        """AST of every non-test module in the package, recursively.
+
+        M1: os.listdir only saw the top level and silently skipped the
+        ``producers/`` subpackage — walk the whole tree so the transport and
+        read-only guarantees are checked where the code actually lives.
+        """
+        for root, dirs, files in os.walk(PKG_DIR):
+            dirs[:] = [d for d in dirs if not d.startswith("__pycache__")]
+            for name in sorted(files):
+                if not name.endswith(".py") or name.startswith("test_"):
+                    continue
+                rel = os.path.relpath(os.path.join(root, name), PKG_DIR)
+                with open(os.path.join(root, name), encoding="utf-8") as fh:
+                    yield rel, ast.parse(fh.read())
+
     def test_package_imports_nothing_hcom_related(self):
         offenders = []
-        for name in os.listdir(PKG_DIR):
-            if not name.endswith(".py") or name.startswith("test_"):
-                continue
-            with open(os.path.join(PKG_DIR, name), encoding="utf-8") as fh:
-                tree = ast.parse(fh.read())
+        for name, tree in self._module_trees():
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     for alias in node.names:
@@ -115,11 +130,14 @@ class TestT17PackageWideReadOnly(unittest.TestCase):
     (excluding tests), complementing atq_link's own guarantees."""
 
     def _module_trees(self):
-        for name in os.listdir(PKG_DIR):
-            if not name.endswith(".py") or name.startswith("test_"):
-                continue
-            with open(os.path.join(PKG_DIR, name), encoding="utf-8") as fh:
-                yield name, ast.parse(fh.read())
+        for root, dirs, files in os.walk(PKG_DIR):
+            dirs[:] = [d for d in dirs if not d.startswith("__pycache__")]
+            for name in sorted(files):
+                if not name.endswith(".py") or name.startswith("test_"):
+                    continue
+                rel = os.path.relpath(os.path.join(root, name), PKG_DIR)
+                with open(os.path.join(root, name), encoding="utf-8") as fh:
+                    yield rel, ast.parse(fh.read())
 
     def test_no_sqlite3_import_anywhere(self):
         for name, tree in self._module_trees():

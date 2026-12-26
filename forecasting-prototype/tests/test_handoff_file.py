@@ -13,25 +13,33 @@ Covers:
 Run: python3 -m unittest discover -s tests -v   (from prototype root)
 """
 
-import datetime
 import json
 import os
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 
 from aegforecast.adapters import HandoffFileAdapter
 from aegforecast.collector.snapshot import build_snapshot
 from aegforecast.collector.store import TelemetryStore
 from aegforecast.types import Availability
 
-# H8-5: fixtures must be time.time()-relative, not a fixed epoch — a fixed
-# NOW drifts against whatever `created_at` literal is hardcoded below and
-# silently flips live/historical classification (snapshot-api-contract.md
-# consumer checklist #6). NOW is "now"; handoffs are created shortly before it.
+# Contract rule #6 (snapshot-api-contract.md) / H8-5: fixtures must be
+# time.time()-relative, not a fixed epoch — a fixed NOW drifts against a
+# hardcoded created_at and silently flips live/historical classification.
+# NOW is captured at import; created_at derives from the SAME epoch (minus a
+# small offset so it's unambiguously in the past relative to NOW) so
+# observed_at (which the adapter takes from created_at) and `now` stay
+# consistent no matter when the suite runs.
 NOW = time.time()
-_CREATED_AT = datetime.datetime.fromtimestamp(
-    NOW - 60.0, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_CREATED_AT = _iso(NOW - 60.0)
 _DELETE = object()  # sentinel: TestShapeCheckAndFreshness._rewrite(key=_DELETE)
 
 
@@ -124,8 +132,8 @@ class TestEpistemicMapping(unittest.TestCase):
     def test_tier_values_are_entry_counts(self):
         write_handoff(self.tmp, "dddd4444", epistemics={
             "verified": [
-                {"claim": "v1", "evidence": "e1", "verified_at": "2026-12-22T15:54:35Z"},
-                {"claim": "v2", "evidence": "e2", "verified_at": "2026-12-22T15:54:35Z"},
+                {"claim": "v1", "evidence": "e1", "verified_at": _CREATED_AT},
+                {"claim": "v2", "evidence": "e2", "verified_at": _CREATED_AT},
             ],
             "claimed": [], "decisions": [], "assumptions": [],
         })
