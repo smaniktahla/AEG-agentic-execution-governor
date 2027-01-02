@@ -22,6 +22,8 @@ prototype this repo starts from).
 - `forecasting-prototype/` — Phase C: a deterministic, stdlib-only forecasting
   engine validated against synthetic fixtures (23 tests, byte-deterministic
   example output). See its own README for details.
+- `awm/` — Agentic Workspace Manager (design-specs PR #83): AWM-0 read-only
+  fleet workspace audit. See its own README for usage and limitations.
 
 ## Status
 
