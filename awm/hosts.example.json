@@ -1,0 +1,11 @@
+{
+  "_comment": "AWM-0 host configuration. Example with placeholders — the real private config lives outside this repo (work/awm/hosts.json on AI2). Roots must be paths that exist on the target host; add/remove per host.",
+  "hosts": {
+    "ai1": {"enabled": true, "max_depth": 6, "roots": ["/home/<user>", "/opt"]},
+    "ai2": {"enabled": true, "max_depth": 6, "roots": ["/home/<user>", "/opt"]},
+    "ubuntu-box": {"enabled": true, "max_depth": 5, "roots": ["/home/<user>", "/opt", "/srv"]},
+    "docker2": {"enabled": true, "max_depth": 5, "roots": ["/home/<user>"]},
+    "archive": {"enabled": true, "max_depth": 4, "roots": ["/home/<user>", "/mnt/archive/apps"]},
+    "truenas-salil": {"enabled": false, "max_depth": 4, "roots": ["/home/<user>"], "note": "workspace roots unverified; TrueNAS home layout differs"}
+  }
+}
